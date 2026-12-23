@@ -21,17 +21,27 @@ local RANKED_NAME = "RESURGENCE RANKED WARZONE"
 local LAUNCH_KEY = "c730e9e88337bfc4"   -- CLUA function that selects a preset by id
 local MODE_FILE = "jupiter/IO/br95_mode.txt"
 
--- Lumen's presets (name, preset id). The ranked playlist is Rebirth Resurgence quads (id 4)
+-- Lumen's presets (name, preset id). The ranked playlist is the quads of the map of the moment
 -- with br95_mode.txt = 1.
 -- Halloween event 31/10/2026 -> 05/11/2026 (00:00 France): ranked on Hellspawn quads (id 38)
 local EVENT_ON = (function()
     local now = os.time()
     return now >= 1793401200 and now < 1793833200
 end)()
-local RANKED_MAP = EVENT_ON and "hellspawn" or "rebirth"
+-- map of the moment (rotation of br95_ranked_playlist_post.lua, loaded before this file);
+-- Rebirth without the Ranked mod 0.7
+local ROTATION = (function()
+    local rp = rawget(_G, "BR95RankedPlaylist")
+    if type(rp) == "table" and type(rp.mapAt) == "function" then
+        local ok, map = pcall(rp.mapAt, os.time())
+        if ok and type(map) == "table" then return map end
+    end
+    return { key = "rebirth", id = 4 }
+end)()
+local RANKED_MAP = EVENT_ON and "hellspawn" or ROTATION.key
 local RANKED_SOURCE = RANKED_MAP .. "_resurgence_quads"
 local PRESETS = {
-    { RANKED_NAME, EVENT_ON and 38 or 4 },
+    { RANKED_NAME, EVENT_ON and 38 or ROTATION.id },
     { "urzikstan_solos", 103 }, { "urzikstan_duos", 104 }, { "urzikstan_trios", 105 }, { "urzikstan_quads", 106 },
     { "urzikstan_mini", 18 }, { "urzikstan_plunder", 17 }, { "urzikstan_mutation_quads", 47 },
     { "rebirth_resurgence_solos", 1 }, { "rebirth_resurgence_duos", 2 }, { "rebirth_resurgence_trios", 3 },
@@ -190,7 +200,7 @@ local function makeCard(template, name, id)
     card.markLocalized = false
     card.playlistName = title
     card.playlistMode = map.row
-    card.playlistDesc = ranked and "Ranked Play on " .. (EVENT_ON and "Hellspawn" or "Rebirth Island") .. ", quads. Win SR and climb from Bronze to Top 250."
+    card.playlistDesc = ranked and "Ranked Play on " .. (map.row:sub(1, 1) .. map.row:sub(2):lower()) .. ", quads. Win SR and climb from Bronze to Top 250."
         or (map.row .. " - " .. title)
     card.playlistRef = "br95_" .. tostring(id)
     card.buttonData.header = title

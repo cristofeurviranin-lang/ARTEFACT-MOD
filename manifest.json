@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "737bcb94",
+  "version": "119affc7",
   "clients": [
     {
       "id": "lumen",
@@ -44,13 +44,13 @@
       "id": "br95_better_warzone_menu",
       "client": "lumen",
       "title": "BETTER WARZONE MENU BR95 0.0",
-      "description": "The official horizontal Warzone menu as the first tab PLAY when you start Warzone: one row per map (Ranked Play, Urzikstan, Rebirth Island, Vondel, Fortune's Keep, Hellspawn), one official card per Lumen mode with the official keyart. Pick a card and the lobby opens with that mode. Warzone only: Multiplayer and Zombies are not changed. The Ranked Play card needs BR95 RANKED.",
-      "version": "f2b84096",
+      "description": "The official horizontal Warzone menu as the first tab PLAY when you start Warzone: one row per map (Ranked Play, Urzikstan, Rebirth Island, Vondel, Fortune's Keep, Hellspawn), one official card per Lumen mode with the official keyart. Pick a card and the lobby opens with that mode. Warzone only: Multiplayer and Zombies are not changed. The Ranked Play card needs BR95 RANKED and follows its map of the week.",
+      "version": "26b760d7",
       "files": [
         {
           "path": "jupiter/Assets/Lua/br95_wzplay_post.lua",
           "url": "mods/lumen/br95_better_warzone_menu/jupiter/Assets/Lua/br95_wzplay_post.lua",
-          "sha256": "cb876503da1f29ee110889afb41c6b3d7db92269eabc220290afba58f334e5d4"
+          "sha256": "43507bef3c4432c028f64171b63d28458bb9ee32d44d249019c4371de312f50a"
         }
       ]
     }
@@ -118,24 +118,29 @@
     {
       "id": "br95_ranked_v1",
       "client": "lumen",
-      "title": "br95_ranked_v1",
-      "description": "",
-      "version": "7f6d3344",
+      "title": "BR95 RANKED V2 0.7 (Warzone)",
+      "description": "Offline Ranked Play for Warzone. V2 0.7, THE CLANS UPDATE: CLANS of up to 5 players (name, tag, emblem, invite code, world clan ranking); a new ranked map every week (Rebirth Island, Vondel, Fortune's Keep); all the menus rebuilt from zero with new transitions, rank up and unlock scenes, and faster tabs; new STATS (summary, every match, charts, breakdown, records); calendar of the maps and wipes; 45-day seasons. Clans and the online WORLD RANKING are kept up to date by this launcher (Python needed). Also: the OFFICIAL Ranked Play lobby of the game, divisions Bronze to Top 250, official SR rules, ranked HUD in match, RANKED SHOP (items, SR bonuses, lottery, upgrade), EVENTS, daily and season quests, real ranked camos, ranked for your friends in the same match (Radmin / LAN), bot level setting, 7 languages. Shop items need the LocalProgression mod by @swatcookie.",
+      "version": "62f431ff",
       "files": [
         {
           "path": "jupiter/Assets/Lua/br95_ranked_client_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_client_post.lua",
-          "sha256": "14625422fad320cc9525e74b6296a5ec631c0ef31b51e5bb5739802b07f877d0"
+          "sha256": "2dd48a7ff8ca796428a8f932ec1cb82c56de49300d661c9f3e6311c84a334ec9"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_hud_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_hud_post.lua",
-          "sha256": "3fb6580117ddffa38c09df67cf7089b7efe86c43480ab008527819348a8fda57"
+          "sha256": "869b5b087782d6f95abc884908a9c8109af75141a692dffa8e5f6282ba432951"
+        },
+        {
+          "path": "jupiter/Assets/Lua/br95_ranked_kit_post.lua",
+          "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_kit_post.lua",
+          "sha256": "7a9bf48d46679272aebc9e749834adc0faa941d41c8ad6f9419f9f645bccbda5"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_lang_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_lang_post.lua",
-          "sha256": "c9cde376b76a3fdd911ac4c6832fab96f72309408581b4f05863b9891f6401b5"
+          "sha256": "3a6e11061193808dfbb5a7386ac513c3ed36f98ce733a8ca9b5fcdbaf3860591"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_lobby_post.lua",
@@ -145,32 +150,42 @@
         {
           "path": "jupiter/Assets/Lua/br95_ranked_official_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_official_post.lua",
-          "sha256": "2352b30aea0de5302717f718611e22a14143d41020b170bcebb60b660c0b7e12"
+          "sha256": "cb2059f24d63febfebe23b8a05affb52f5ac847cc705f9b17b3ceef4df0b76ff"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_playlist_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_playlist_post.lua",
-          "sha256": "f1a3dc25e6025a6cebb34887bb17c71266725f7fdf51023403990ac2733da922"
+          "sha256": "7912bc88c3d1e3ee2dfd622d426ca8b990052646791c9ed52a0025aa81063167"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_post.lua",
-          "sha256": "7f400787ef871f35bb98aa99a4b237c3ecbe358b1f24be3771c774783fe69545"
+          "sha256": "215450ee5fdf3349f60f52242ca9cc4e1f9e91309774becbc7d83c41fcdc7245"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_shop_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_shop_post.lua",
-          "sha256": "0791c78b2388e1ea2187ef7b09e585083f8778f85942e1bb997d83e9c00aa8c1"
+          "sha256": "56299f4624438d56941b3d9e4220a173a164d6492beb769284fff2374378a95f"
+        },
+        {
+          "path": "jupiter/Assets/Lua/br95_ranked_stats_post.lua",
+          "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_stats_post.lua",
+          "sha256": "082fc69c4c77cbe30e4ffd7343aa3dc0a533fbbeaa8689bd7b5d2c9760defaf8"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_tab_events_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_tab_events_post.lua",
-          "sha256": "157576d1c63924a61e831f4869e391cc39694b0435473f19da9de582ebf73c2f"
+          "sha256": "3aeb67795ad10d8a5dd29e1c003efb57fb7624e0d970e2682636ea13815fa652"
         },
         {
           "path": "jupiter/Assets/Lua/br95_ranked_tab_world_post.lua",
           "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_tab_world_post.lua",
-          "sha256": "cd9fe06e8bbe4f3f8e4b615e5ba342b4b516eca9efb4f79664f6b947b25b95d8"
+          "sha256": "6b3bb40c029097409c68adb0f243fb940e458bc94e4add3027c7e441e47218a8"
+        },
+        {
+          "path": "jupiter/Assets/Lua/br95_ranked_tab_zclans_post.lua",
+          "url": "mods/lumen/br95_ranked_v1/jupiter/Assets/Lua/br95_ranked_tab_zclans_post.lua",
+          "sha256": "f35bf0c8ded0de0299c5be9e8ac5694b3397573ee9c73c53ac238d62e7e9ed30"
         },
         {
           "path": "jupiter/Assets/Scripts/Custom/br/br95_ranked.gscc",
@@ -200,12 +215,12 @@
     }
   ],
   "launcher": {
-    "version": "f2de2165",
+    "version": "c3d67461",
     "files": [
       {
         "path": "core.py",
         "url": "launcher/core.py",
-        "sha256": "59b45e479906bab257449d4ca02e18a5841a331fb4e7d2459333ae306605ab53"
+        "sha256": "8dfd887ea5538f82bca3f7bbbcf6c7c2bd8f62f4a34956fc318e98bc21837750"
       },
       {
         "path": "ui.py",

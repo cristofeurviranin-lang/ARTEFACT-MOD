@@ -1,7 +1,6 @@
 -- BR95 Ranked playlist: adds "RESURGENCE RANKED WARZONE" to Lumen's list of private
--- match modes (Rebirth Island tab, right after REBIRTH_RESURGENCE_QUADS). It is a copy
--- of the Rebirth Resurgence quads preset (same Lumen preset id 4: same map, mode and
--- squads); picking it writes jupiter/IO/br95_mode.txt = BR95M1|1|...|END so that
+-- match modes, in the tab of the map of the moment (right after its Resurgence quads). It
+-- is a copy of that quads preset (same Lumen preset id: same map, mode and squads); picking it writes jupiter/IO/br95_mode.txt = BR95M1|1|...|END so that
 -- br95_ranked.gscc counts the match, every other preset writes 0 (normal match, no SR).
 -- A Lumen preset record keys its fields by hash: the name is the field ...c4bcadba8e631b86.
 -- Wrapped in pcall: if anything is missing Lumen's list stays as it was.
@@ -10,7 +9,20 @@ local state = {}
 BR95RankedPlaylist = state
 
 local RANKED_NAME = "RESURGENCE RANKED WARZONE"
-local SOURCE_NAME = "rebirth_resurgence_quads"
+local SOURCE_NAME = "rebirth_resurgence_quads"   -- used when the map of the moment is missing
+-- map rotation (0.7): one map per period, same calendar for every player; also read by
+-- br95_wzplay_post.lua (RANKED PLAY card) and the RANKED menu
+local ROTATION = {
+    { key = "rebirth",  id = 4,  name = "REBIRTH ISLAND", art = "menu_keyart_wz_big_map_resurgence_layer00" },
+    { key = "vondel",   id = 15, name = "VONDEL",         art = "menu_keyart_br_vondel_layer_00" },
+    { key = "fortunes", id = 11, name = "FORTUNE'S KEEP", art = "menu_keyart_mini_royale_vondel_layer_00" },
+}
+local ROTATION_FROM, ROTATION_EVERY = 1797940800, 604800   -- 22/12/2026 13:00 France, 7 days
+-- the map of a time, when it ends, the map after it
+function state.mapAt(now)
+    local k = math.max(0, math.floor((now - ROTATION_FROM) / ROTATION_EVERY))
+    return ROTATION[k % #ROTATION + 1], ROTATION_FROM + (k + 1) * ROTATION_EVERY, ROTATION[(k + 1) % #ROTATION + 1]
+end
 -- Halloween event: from 31/10/2026 to 05/11/2026 (00:00 France) ranked is played
 -- on Hellspawn (Rebirth's Halloween map); Rebirth again after, or if Hellspawn is missing
 local EVENT_NAME = "hellspawn_resurgence_quads"
@@ -53,16 +65,24 @@ local function upvalue(fn, wanted)
 end
 
 -- the ranked copy goes right after the Rebirth Resurgence quads preset
-local function addRanked(list)
+local addRanked
+addRanked = function(list)
     if type(list) ~= "table" then return false end
-    local sourceIndex, eventIndex
+    local sourceIndex, eventIndex, mapIndex
+    local mapName = state.mapAt(os.time()).key .. "_resurgence_quads"
     for i, record in ipairs(list) do
         local name = nameOf(record)
-        if name == RANKED_NAME then return true end
+        if name == RANKED_NAME then
+            if state.copyOf == mapName or eventOn() then return true end
+            -- the map changed while the game was running: the old copy goes
+            table.remove(list, i)
+            return addRanked(list)
+        end
         if name == SOURCE_NAME then sourceIndex = i end
         if name == EVENT_NAME then eventIndex = i end
+        if name == mapName then mapIndex = i end
     end
-    if eventIndex and eventOn() then sourceIndex = eventIndex end
+    if eventIndex and eventOn() then sourceIndex = eventIndex elseif mapIndex then sourceIndex = mapIndex end
     if not sourceIndex then return false end
     local copy = {}
     local idKey, idValue
@@ -78,6 +98,7 @@ local function addRanked(list)
         end })
     end
     table.insert(list, sourceIndex + 1, copy)
+    state.copyOf = mapName
     return true
 end
 

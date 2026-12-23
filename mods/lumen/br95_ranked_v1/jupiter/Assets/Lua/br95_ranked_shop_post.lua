@@ -1,4 +1,4 @@
--- BR95 Ranked Shop (Ranked 0.6): a RANKED SHOP tab in the Warzone lobby. Spend the
+-- BR95 Ranked Shop (Ranked 0.6, new look in 0.7): a RANKED SHOP tab in the Warzone lobby. Spend the
 -- Ranked Points (RP, br95_rp.txt) won in ranked matches on:
 --   - SHOP: 13 items per rotation (4 camos, 4 weapon blueprints, 4 operator skins and
 --     1 FEATURED legendary / ultra item), new items every 8 h (00h, 08h, 16h UTC), and
@@ -11,11 +11,9 @@
 -- by @swatcookie): the shop credits the CP of one case and opens it with a random()
 -- steered onto the exact item, checked first with the free bridge.sampleCaseItems
 -- (same method as the MP SHOP). Only works in menus.
--- Same purple / blue look as the RANKED tab (br95_ranked_post.lua). Everything that
--- moves runs on one 16 ms timer, timed with the clock (tweens with easing curves).
--- Three pages = three layers created with the tab; buttons of hidden pages are moved
--- off screen. Everything in pcall: on error the tab shows the message, the game keeps
--- working.
+-- Pages: SHOP (the picked item in big, the 12 items of the rotation), BOOSTS, LOTTERY, UPGRADE.
+-- Look, transitions and effects come from br95_ranked_kit_post.lua. On error the tab shows the
+-- message, the game keeps working.
 if BR95RankedShop then return end
 local state = { installed = false }
 BR95RankedShop = state
@@ -52,23 +50,6 @@ local LOTTERY_PRICE, LOTTERY_REFUND = 300, 150
 local LOTTERY_ODDS = { [0] = 40, [1] = 28, [2] = 18, [3] = 9, [4] = 4, [5] = 1 }
 local STAKES = { 50, 100, 200, 300, 500 }
 local MAX_CHANCE = 75
-
--- purple / blue look (same as the RANKED tab)
-local WHITE, GREY, DIM, BLACK = 0xFFFFFF, 0xC9C0F0, 0x9488D0, 0x000000
-local SIDE, MAIN, CARD, EDGE, LINE = 0x1B2C86, 0x3A2690, 0x2C1C78, 0x7A62E0, 0x2A1B70
-local GREEN, GOLD, RED, CYAN, BRUSH = 0x6BD66B, 0xFFD166, 0xFF5A6E, 0x5FD4FF, 0x2F7BFF
-local BACK_ART = "menu_keyart_rankedplay_01_layer_00"
-local STAR_ICON = "iw9_ui_icon_leagueplay_star_filled"
-local SR_ICON = "iw9_ui_icon_leagueplay_skill_rating"
-local DOT = "hud_reticle_circle_fill"                   -- white disc of the game (tinted)
-local CX = 160                                          -- centre of the content (right of the column)
-
--- easing curves (x 0 -> 1)
-local EASE = {}
-function EASE.out(x) x = 1 - x; return 1 - x * x * x end
-function EASE.quart(x) x = 1 - x; return 1 - x * x * x * x end
--- goes a bit past the end and comes back (things that pop in)
-function EASE.back(x) x = x - 1; return 1 + 2.2 * x * x * x + 1.2 * x * x end
 
 -- ------------------------------------------------------------------
 -- files
@@ -370,882 +351,481 @@ function Act.upgrade(id, stake)
 end
 
 -- ------------------------------------------------------------------
--- UI helpers (one table, so the page builders keep few upvalues)
+-- pages (look and animations: br95_ranked_kit_post.lua)
 -- ------------------------------------------------------------------
-local function newUI(root, controller)
-    local U = { anims = {}, layers = {}, buttons = {}, groups = {}, tweens = {}, page = "shop" }
-    U.LEFT = LUI.Alignment and LUI.Alignment.Left
-    U.RIGHT = LUI.Alignment and LUI.Alignment.Right
-    U.CENTER = LUI.Alignment and LUI.Alignment.Center
+local function rarityOf(q) return RARITY[q] or RARITY[0] end
+local function kindOf(bridge, id) local kind, q = Case.info(bridge, id); return kind, q end
 
-    local function full(parent)
-        local g = LUI.UIElement.new()
-        g:SetAnchorsAndPosition(0, 1, 0, 1, 0, 1920, 0, 1080)
-        parent:addElement(g)
-        return g
-    end
-    -- a page (or "common"): new elements go into it
-    function U.layer(name)
-        local layer = full(root)
-        U.layers[name], U.buttons[name], U.groups[name] = layer, {}, {}
-        U.P, U.building = layer, name
-        return layer
-    end
-    -- a group of the page (a card...): pops in when the page is shown
-    function U.group()
-        local g = full(U.layers[U.building])
-        table.insert(U.groups[U.building], g)
-        U.P = g
-        return g
-    end
-    function U.ungroup() U.P = U.layers[U.building] end
-
-    function U.font(text, size, bold)
-        if FONTS and FONTS.GetFont then
-            local f = bold and FONTS.PrimaryBold or FONTS.SecondaryRegular
-            if f and f.File then pcall(text.SetFont, text, FONTS.GetFont(f.File)) end
-        end
-        if text.SetFontSize then pcall(text.SetFontSize, text, size) end
-    end
-    function U.box(color, alpha, l, r, t, b, parent)
-        local child = LUI.UIImage.new()
-        child:SetRGB(color, 0); child:SetAlpha(alpha, 0)
-        child:SetAnchorsAndPosition(0.5, 0.5, 0, 1, l, r, t, b)
-        ;(parent or U.P):addElement(child); return child
-    end
-    function U.text(str, size, color, l, r, t, b, align, bold, parent)
-        local child = LUI.UIText.new()
-        child:SetAnchorsAndPosition(0.5, 0.5, 0, 1, l, r, t, b)
-        U.font(child, size, bold)
-        if child.SetAlignment and LUI.Alignment then child:SetAlignment(align or U.LEFT) end
-        child:SetRGB(color or WHITE, 0)
-        child:setText(str)
-        ;(parent or U.P):addElement(child); return child
-    end
-    function U.picture(l, r, t, b, image, parent)
-        local child = LUI.UIImage.new()
-        child:SetAnchorsAndPosition(0.5, 0.5, 0, 1, l, r, t, b)
-        ;(parent or U.P):addElement(child)
-        U.setPicture(child, image)
-        return child
-    end
-    function U.setPicture(child, image)
-        if not child then return end
-        if image then
-            local ok = pcall(function() child:setImage(RegisterMaterial(image), 0) end)
-            pcall(child.SetAlpha, child, ok and 1 or 0, 0)
-        else
-            pcall(child.SetAlpha, child, 0, 0)
-        end
-    end
-    -- a tinted disc of the game
-    function U.disc(color, alpha, l, r, t, b, parent)
-        local d = U.picture(l, r, t, b, DOT, parent)
-        pcall(d.SetRGB, d, color, 0); pcall(d.SetAlpha, d, alpha, 0)
-        return d
-    end
-    function U.button(l, r, t, b, label, action)
-        local btn = MenuBuilder.BuildRegisteredType("GenericButton", { controllerIndex = controller })
-        btn:SetAnchorsAndPosition(0.5, 0.5, 0, 1, l, r, t, b)
-        U.P:addElement(btn)
-        if btn.Text then pcall(btn.Text.setText, btn.Text, label) end
-        local mine = U.building
-        btn:addEventHandler("button_action", function()
-            if mine ~= "common" and U.page ~= mine then return end
-            pcall(action)
-        end)
-        table.insert(U.buttons[mine], { btn = btn, l = l, r = r, t = t, b = b })
-        return btn
-    end
-    function U.set(element, str, color)
-        if not element then return end
-        pcall(element.setText, element, str)
-        if color then pcall(element.SetRGB, element, color, 0) end
-    end
-    function U.label(btn, str)
-        if btn and btn.Text then pcall(btn.Text.setText, btn.Text, str) end
-    end
-    function U.tint(element, color) if element then pcall(element.SetRGB, element, color, 0) end end
-    function U.fade(element, value) if element then pcall(element.SetAlpha, element, value, 0) end end
-    function U.move(element, l, r, t, b) if element then pcall(element.SetAnchorsAndPosition, element, 0.5, 0.5, 0, 1, l, r, t, b) end end
-    -- called every frame with (time in s, ms since the last frame)
-    function U.animate(fn) U.anims[#U.anims + 1] = fn end
-    -- section title: cyan mark + title
-    function U.section(str, l, t)
-        U.box(CYAN, 1, l, l + 5, t + 3, t + 29)
-        U.text(str, 26, WHITE, l + 16, l + 700, t, t + 32, U.LEFT, true)
-    end
-
-    -- tweens: step(e) with e 0 -> 1 along `ease`, after `delay` ms, during `dur` ms;
-    -- `fade` fades an element in; `tag` lets a later tween of the same kind stop it
-    function U.tween(delay, dur, ease, step, fade, tag)
-        U.tweens[#U.tweens + 1] = { delay = delay, dur = dur, ease = ease, step = step, fade = fade, tag = tag }
-        pcall(step, 0)
-        if fade then pcall(fade.SetAlpha, fade, 0, 0) end
-    end
-    function U.drop(tag)
-        for k = #U.tweens, 1, -1 do if U.tweens[k].tag == tag then table.remove(U.tweens, k) end end
-    end
-    function U.runTweens(ms)
-        for k = #U.tweens, 1, -1 do
-            local tw = U.tweens[k]
-            if tw then
-                tw.start = tw.start or ms
-                tw.frames = (tw.frames or 0) + 1
-                local x = (ms - tw.start - tw.delay) / tw.dur
-                -- safety: if the clock ever stalls, a tween still ends after enough frames
-                if tw.frames > (tw.delay + tw.dur) / 3 + 120 then x = 1 end
-                if x >= 0 then
-                    if tw.fade and not tw.faded then
-                        tw.faded = true
-                        pcall(tw.fade.SetAlpha, tw.fade, 1, math.max(1, math.floor(tw.dur * 0.7)))
-                    end
-                    if x >= 1 then x = 1; table.remove(U.tweens, k) end
-                    pcall(tw.step, tw.ease(x))
-                end
-            end
-        end
-    end
-    -- a full-screen group slides in from (dx, dy) and fades in
-    function U.enter(g, delay, dur, dx, dy, ease, tag)
-        U.tween(delay, dur, ease or EASE.out, function(e)
-            local x, y = dx * (1 - e), dy * (1 - e)
-            g:SetAnchorsAndPosition(0, 1, 0, 1, x, 1920 + x, y, 1080 + y)
-        end, g, tag)
-    end
-    -- white (or coloured) flash that fades out
-    function U.flash(el, color)
-        if not el then return end
-        U.tint(el, color or WHITE)
-        U.tween(0, 650, EASE.out, function(e) U.fade(el, 0.85 * (1 - e)) end)
-    end
-    return U
+-- a long name in a smaller size: name element, its text
+local function fitName(U, el, name, w, size)
+    local z = math.max(20, math.min(size, math.floor(w / math.max(1, #name * 0.78))))
+    if el.SetFontSize then pcall(el.SetFontSize, el, z) end
+    U.set(el, name)
+    return z
 end
 
--- ------------------------------------------------------------------
--- common part: blue column (title, balance, page buttons, rotation timer, bonus),
--- status line, and the reveal shown when something is bought or won
--- ------------------------------------------------------------------
-local function buildCommon(U)
-    U.layer("common")
-    local side = U.group()
-    U.text("RANKED", 18, CYAN, -930, -660, 124, 146, U.LEFT, true)
-    U.text("SHOP", 56, WHITE, -930, -660, 144, 204, U.LEFT, true)
-    -- the brush line draws itself, then its cyan tail appears
-    local brush = U.box(BRUSH, 1, -930, -929, 208, 214)
-    local tail = U.box(CYAN, 1, -796, -772, 209, 213)
-    U.tween(450, 500, EASE.out, function(e) U.move(brush, -930, -930 + math.max(1, 130 * e), 208, 214) end)
-    U.tween(850, 300, EASE.out, function() end, tail)
-
-    U.text("BALANCE", 15, GREY, -930, -660, 236, 254, U.LEFT)
-    U.picture(-930, -896, 262, 296, STAR_ICON)
-    U.rpText = U.text("0 RP", 40, GOLD, -888, -650, 256, 302, U.LEFT, true)
-    U.shownRP = 0
-
-    -- page buttons with a white mark and a light wash that glide to the open page
-    U.navMark = U.box(WHITE, 1, -944, -936, 330, 376)
-    U.navWash = U.box(WHITE, 0.10, -936, -652, 330, 376)
-    U.navY, U.navT = 330, {}
-    for k, def in ipairs({ { "shop", "SHOP" }, { "lottery", "LOTTERY" }, { "upgrade", "UPGRADE" } }) do
-        local t = 330 + (k - 1) * 56
-        U.navT[def[1]] = t
-        local btn = U.button(-930, -656, t, t + 46, def[2], function() U.show(def[1]) end)
-        if btn.Text then pcall(btn.Text.SetFontSize, btn.Text, 20) end
-    end
-
-    -- rotation: time left, a bar of the 8 h, the hours
-    U.text("NEW ITEMS IN", 15, GREY, -930, -660, 520, 538, U.LEFT)
-    U.timerText = U.text("", 30, CYAN, -930, -650, 540, 576, U.LEFT, true)
-    U.box(LINE, 1, -930, -660, 586, 592)
-    U.timerFill = U.box(CYAN, 1, -930, -929, 586, 592)
-    U.text("NEW ITEMS EVERY 8H", 13, GREY, -930, -660, 600, 618, U.LEFT, true)
-    U.text("00H  |  08H  |  16H  (UTC)", 13, DIM, -930, -660, 620, 638, U.LEFT)
-
-    U.text("ACTIVE BONUS", 15, GREY, -930, -660, 680, 698, U.LEFT)
-    U.bonusText = U.text("NONE", 22, DIM, -930, -650, 700, 730, U.LEFT, true)
-
-    U.text("ITEMS GO STRAIGHT TO YOUR ARMORY", 13, GREY, -930, -660, 890, 930, U.LEFT)
-    U.text("PROGRESSION MOD BY @SWATCOOKIE", 13, DIM, -930, -660, 944, 980, U.LEFT)
-    U.ungroup()
-    U.enter(side, 0, 520, -80, 0)
-
-    U.status = U.text("", 20, GREY, -610, 930, 952, 980, U.CENTER, true)
-
-    -- reveal: dark veil, a panel that opens from a line, the picture pops in, rings
-    -- and sparks burst out in the rarity colour, the name rises in
-    local F = {}
-    F.layer = LUI.UIElement.new()
-    F.layer:SetAnchorsAndPosition(0, 1, 0, 1, 0, 1920, 0, 1080)
-    U.layers.common:addElement(F.layer)
-    F.layer:SetAlpha(0, 0)
-    local P = F.layer
-    F.veil = U.box(BLACK, 0, -630, 950, 110, 990, P)
-    F.panel = U.box(CARD, 0.96, CX - 790, CX + 790, 446, 454, P)
-    F.lineT = U.box(GOLD, 1, CX - 790, CX + 790, 443, 446, P)
-    F.lineB = U.box(GOLD, 1, CX - 790, CX + 790, 454, 457, P)
-    F.bursts = { U.disc(GOLD, 0, CX - 30, CX + 30, 370, 430, P), U.disc(GOLD, 0, CX - 30, CX + 30, 370, 430, P) }
-    F.pic = U.picture(CX - 36, CX + 36, 364, 436, nil, P)
-    F.sparks = {}
-    for k = 1, 22 do F.sparks[k] = U.disc(GOLD, 0, CX - 4, CX + 4, 396, 404, P) end
-    F.top = U.text("", 18, CYAN, CX - 760, CX + 760, 532, 556, U.CENTER, true, P)
-    F.name = U.text("", 38, WHITE, CX - 760, CX + 760, 558, 602, U.CENTER, true, P)
-    F.right = U.text("", 20, GOLD, CX - 760, CX + 760, 606, 632, U.CENTER, true, P)
-    U.fx = F
-
-    -- o = { top, name, color, image, right }
-    function U.reveal(o)
-        U.drop("fx")
-        U.busy = true
-        local color = o.color or GOLD
-        pcall(F.layer.SetAlpha, F.layer, 1, 0)
-        U.set(F.top, o.top or "", CYAN)
-        U.set(F.name, o.name or "", WHITE)
-        U.set(F.right, o.right or "", color)
-        U.setPicture(F.pic, o.image)
-        -- (a red miss may have hidden or tinted these)
-        U.tint(F.veil, BLACK)
-        U.fade(F.panel, 0.96); U.fade(F.lineT, 1); U.fade(F.lineB, 1)
-        for _, el in ipairs({ F.lineT, F.lineB, F.bursts[1], F.bursts[2] }) do U.tint(el, color) end
-        for k, d in ipairs(F.sparks) do U.tint(d, (k % 3 == 0) and WHITE or color) end
-        U.tween(0, 240, EASE.out, function(e) U.fade(F.veil, 0.8 * e) end, nil, "fx")
-        -- the panel opens from a thin line (half height 4 -> 190)
-        U.tween(60, 420, EASE.out, function(e)
-            local h = 4 + 186 * e
-            U.move(F.panel, CX - 790, CX + 790, 450 - h, 450 + h)
-            U.move(F.lineT, CX - 790, CX + 790, 450 - h - 3, 450 - h)
-            U.move(F.lineB, CX - 790, CX + 790, 450 + h, 450 + h + 3)
-        end, nil, "fx")
-        -- two rings of light grow and fade behind the picture
-        for k, b in ipairs(F.bursts) do
-            U.tween(200 + (k - 1) * 200, 950, EASE.out, function(e)
-                local s = 30 + 560 * e
-                U.move(b, CX - s, CX + s, 400 - s, 400 + s)
-                U.fade(b, (e <= 0) and 0 or 0.45 * (1 - e))
-            end, nil, "fx")
-        end
-        -- the picture pops in (a bit too big, then its size)
-        U.tween(220, 600, EASE.back, function(e)
-            local s = 120 * (0.25 + 0.75 * e)
-            U.move(F.pic, CX - s, CX + s, 400 - s, 400 + s)
-        end, nil, "fx")
-        -- sparks fly out in every direction and fade
-        for k, d in ipairs(F.sparks) do
-            local a = (k / #F.sparks) * 2 * math.pi + math.random() * 0.25
-            local dist = 230 + math.random() * 300
-            local size = 3 + math.random(0, 4)
-            U.tween(260, 850 + math.random(0, 350), EASE.quart, function(e)
-                local x, y = CX + math.cos(a) * dist * e, 400 + math.sin(a) * dist * e * 0.6
-                U.move(d, x - size, x + size, y - size, y + size)
-                U.fade(d, (e <= 0) and 0 or (e < 0.6 and 1 or (1 - e) / 0.4))
-            end, nil, "fx")
-        end
-        -- the texts rise in, one after the other
-        for k, el in ipairs({ F.top, F.name, F.right }) do
-            local t, b = ({ 532, 558, 606 })[k], ({ 556, 602, 632 })[k]
-            U.tween(380 + k * 90, 420, EASE.out, function(e)
-                local y = 30 * (1 - e)
-                U.move(el, CX - 760, CX + 760, t + y, b + y)
-                U.fade(el, e)
-            end, nil, "fx")
-        end
-        -- then everything fades out
-        U.tween(2200, 380, EASE.out, function(e)
-            pcall(F.layer.SetAlpha, F.layer, 1 - e, 0)
-            if e >= 1 then U.busy = false end
-        end, nil, "fx")
-    end
-    -- a miss: the screen flashes red once
-    function U.miss()
-        U.tint(F.veil, RED)
-        pcall(F.layer.SetAlpha, F.layer, 1, 0)
-        for _, el in ipairs({ F.panel, F.lineT, F.lineB, F.pic, F.top, F.name, F.right, F.bursts[1], F.bursts[2] }) do U.fade(el, 0) end
-        for _, d in ipairs(F.sparks) do U.fade(d, 0) end
-        U.drop("fx")
-        U.tween(0, 600, EASE.out, function(e)
-            U.fade(F.veil, 0.35 * (1 - e))
-            if e >= 1 then U.tint(F.veil, BLACK); pcall(F.layer.SetAlpha, F.layer, 0, 0) end
-        end, nil, "fx")
-    end
-
-    -- every frame: balance counts to the saved value, rotation timer
-    U.animate(function(t, dt)
-        local target = U.rpTarget or U.shownRP
-        local diff = target - U.shownRP
-        if math.abs(diff) >= 0.5 then
-            U.shownRP = U.shownRP + diff * math.min(1, dt / 140)
-            if math.abs(target - U.shownRP) < 0.5 then U.shownRP = target end
-            U.set(U.rpText, math.floor(U.shownRP + 0.5) .. " RP", diff < 0 and RED or GREEN)
-            U.rpColored = true
-        elseif U.rpColored then
-            U.set(U.rpText, target .. " RP", GOLD)
-            U.rpColored = false
-        end
-        local sec = now()
-        if sec ~= U.lastSec then
-            U.lastSec = sec
-            local left = ROTATION - sec % ROTATION
-            U.set(U.timerText, clock(left))
-            U.move(U.timerFill, -930, -930 + math.max(1, 270 * (1 - left / ROTATION)), 586, 592)
-            -- a new rotation while the tab is open: new items, cards pop in again
-            if U.rot and rotation() ~= U.rot and U.page then pcall(U.show, U.page) end
-        end
-    end)
+-- unlock scene of an item that was just given
+local function unlocked(U, id, top, line)
+    local kind, q = kindOf(Case.bridge(), id)
+    U.reveal({ top = top, name = Case.name(id), image = Case.image(id), kind = kind, color = rarityOf(q)[2], right = line })
 end
 
--- ------------------------------------------------------------------
--- SHOP page
--- ------------------------------------------------------------------
--- one item card; big = the featured one
-local function itemCard(U, slot, l, r, t, b, big)
-    U.group()
-    local card = { id = 0, quality = 0, slot = slot }
-    local cx = (l + r) / 2
-    card.frame = U.box(RARITY[0][2], 1, l, r, t, b)
-    U.box(CARD, 1, l + 2, r - 2, t + 2, b - 2)
-    local picB = big and 300 or 136
-    card.back = U.box(RARITY[0][2], 0.22, l + 2, r - 2, t + 2, t + picB)
-    if big then
-        card.glow = U.disc(RARITY[0][2], 0.25, cx - 150, cx + 150, t + 20, t + 300)
-        card.image = U.picture(l + 22, r - 22, t + 44, t + 292, nil)
-        U.box(CYAN, 1, l + 12, l + 132, t + 12, t + 38)
-        U.text("FEATURED", 16, 0x10204A, l + 12, l + 132, t + 15, t + 36, U.CENTER, true)
-        card.kind = U.text("", 15, WHITE, r - 220, r - 12, t + 16, t + 36, U.RIGHT, true)
-        card.rarity = U.text("", 18, GREY, l + 14, r - 14, t + 304, t + 328, U.LEFT, true)
-        card.name = U.text("", 24, WHITE, l + 14, r - 14, t + 330, t + 382, U.LEFT, true)
-        card.price = U.text("", 30, GOLD, l + 14, l + 180, b - 50, b - 12, U.LEFT, true)
-        -- a light sweeps over the picture every 3 s
-        card.shine = U.box(WHITE, 0, l + 2, l + 3, t + 2, t + picB)
-        card.shineL, card.shineR, card.shineB = l + 2, r - 2, t + picB
-    else
-        card.image = U.picture(l + 40, r - 40, t + 24, t + 132, nil)
-        U.text(SLOTS[slot].label, 12, WHITE, l + 10, r - 10, t + 6, t + 22, U.LEFT, true)
-        card.rarity = U.text("", 13, GREY, l + 10, r - 10, t + 138, t + 156, U.LEFT, true)
-        card.name = U.text("", 16, WHITE, l + 10, r - 10, t + 158, t + 200, U.LEFT, true)
-        card.price = U.text("", 22, GOLD, l + 10, l + 124, b - 40, b - 8, U.LEFT, true)
-    end
-    local bl, br, bt, bb = big and (r - 196) or (l + 128), big and (r - 14) or (r - 8), big and (b - 52) or (b - 42), big and (b - 10) or (b - 8)
-    U.button(bl, br, bt, bb, "", function()
-        if U.busy or card.id <= 0 or card.owned then return end
-        local res, err = Act.buyItem(card.id)
-        if not res then U.say(err, RED) return end
-        local rarity = RARITY[res.quality] or RARITY[0]
-        U.flash(card.flash, rarity[2])
-        U.reveal({ top = "ITEM UNLOCKED", name = Case.name(res.id), color = rarity[2], image = Case.image(res.id),
-            right = rarity[1] .. "   |   -" .. res.paid .. " RP" })
-        U.say("BOUGHT: " .. Case.name(res.id) .. "  -" .. res.paid .. " RP", GREEN)
-        U.refresh()
-    end)
-    card.btnText = U.text("BUY", big and 22 or 18, WHITE, bl, br, bt + (big and 9 or 7), bb - 6, U.CENTER, true)
-    -- owned: the card darkens and gets a stamp
-    card.dim = U.box(BLACK, 0, l, r, t, b)
-    card.stamp = U.text("", big and 30 or 22, GREEN, l, r, t + (b - t) / 2 - 20, t + (b - t) / 2 + 16, U.CENTER, true)
-    card.flash = U.box(WHITE, 0, l, r, t, b)
-    U.ungroup()
-    U.animate(function(tt)
-        if card.id > 0 and card.quality >= 3 then U.fade(card.frame, 0.55 + 0.45 * math.sin(tt * 3 + slot)) end
-        if card.shine then
-            local w = card.shineR - card.shineL
-            local x = card.shineL - 90 + (w + 180) * ((tt % 3.2) / 3.2)
-            local sl, sr = math.max(card.shineL, x), math.min(card.shineR, x + 90)
-            if sr > sl then U.move(card.shine, sl, sr, t + 2, card.shineB); U.fade(card.shine, 0.16)
-            else U.fade(card.shine, 0) end
-            U.fade(card.glow, 0.18 + 0.12 * math.sin(tt * 2))
-        end
-    end)
-    return card
-end
+-- ---------------- SHOP: the picked item in big, the 12 items under it ----------------
+local function pageShop(U)
+    local K = BR95UI
+    local page = U.newPage("shop")
+    U.backdrop(page.g, "menu_keyart_ranked_rewards_layer_00", { zoom = 2.6, left = 0.85, width = 1500, flat = 0.3, floor = 600, dark = 0.96 })
+    local S = { sel = FEATURED, cards = {} }
+    U.S = S
 
-local function bonusCard(U, bonus, l, r, t, b)
-    U.group()
-    local card = {}
-    U.box(bonus.color, 1, l, r, t, b)
-    U.box(CARD, 1, l + 2, r - 2, t + 2, b - 2)
-    U.box(bonus.color, 1, l + 2, l + 10, t + 2, b - 2)
-    U.picture(r - 70, r - 16, t + 14, t + 62, SR_ICON)
-    U.text(bonus.name, 24, WHITE, l + 24, r - 80, t + 12, t + 42, U.LEFT, true)
-    U.text(bonus.info, 14, GREY, l + 24, r - 14, t + 46, t + 64, U.LEFT)
-    card.state = U.text("", 13, GREY, l + 24, r - 14, t + 68, t + 86, U.LEFT, true)
-    U.text(bonus.price .. " RP", 26, GOLD, l + 24, l + 180, b - 46, b - 12, U.LEFT, true)
-    U.button(r - 196, r - 14, b - 52, b - 10, "", function()
+    -- the picked item
+    local art = U.card(1100, 90, 0)
+    S.glow = U.pic(art, "ui_generic_glow", 960, 60, 1000, 640, 0.5, K.GOLD)
+    S.pic = U.pic(art, nil, 1200, 190, 10, 10)
+    local a = U.card(60)
+    S.tag = U.slant(a, 58, 192, 270, 34, K.GOLD)
+    S.tagText = U.text(a, "", 72, 199, 242, 18, { c = K.INK, a = "c" })
+    S.kind = U.text(a, "", 342, 199, 500, 19, { c = K.SOFT })
+    S.name = U.text(a, "", 58, 246, 1000, 72)
+    S.info = U.text(a, "", 62, 336, 900, 19, { c = K.SOFT })
+    S.price = U.text(a, "", 60, 374, 600, 44, { c = K.GOLD })
+    S.buy = U.sbutton(U.card(120), 58, 446, 330, 66, "BUY", { c = K.GOLD, t = K.INK, size = 28 }, function()
         if U.busy then return end
-        local res, err = Act.buyBonus(bonus)
-        if not res then U.say(err, RED) return end
-        U.flash(card.flash, bonus.color)
-        U.reveal({ top = "BONUS ACTIVE FOR YOUR NEXT RANKED MATCH", name = bonus.name, color = bonus.color,
-            image = SR_ICON, right = "-" .. res.paid .. " RP" })
-        U.say(bonus.name .. " ACTIVE  -" .. res.paid .. " RP", GREEN)
+        local id = S.ids and S.ids[S.sel] or 0
+        if id <= 0 then return end
+        local res, err = Act.buyItem(id)
+        if not res then U.say(err, K.RED); return end
+        unlocked(U, res.id, "ITEM UNLOCKED", rarityOf(res.quality)[1] .. ",  -" .. K.num(res.paid) .. " RP")
         U.refresh()
     end)
-    card.btnText = U.text("BUY", 22, WHITE, r - 196, r - 14, b - 43, b - 16, U.CENTER, true)
-    card.flash = U.box(WHITE, 0, l, r, t, b)
-    U.ungroup()
-    return card
-end
+    S.back = U.sbutton(U.card(300), 398, 446, 270, 66, "FEATURED ITEM", { size = 20 }, function() S.pick(FEATURED) end)
 
-local function buildShop(U)
-    U.layer("shop")
-    U.section("ITEMS OF THE ROTATION", -610, 124)
-    U.text("12 ITEMS + 1 FEATURED  |  NEW ITEMS EVERY 8H", 16, GREY, 300, 930, 132, 154, U.RIGHT, true)
-    U.items = {}
-    -- left: featured item, then the 2 bonuses
-    U.items[FEATURED] = itemCard(U, FEATURED, -620, -250, 172, 600, true)
-    U.bonusCards = {}
-    for k, bonus in ipairs(BONUSES) do
-        local t = 612 + (k - 1) * 170
-        U.bonusCards[k] = bonusCard(U, bonus, -620, -250, t, t + 158)
-    end
-    -- right: 3 rows of 4 (camos, blueprints, skins)
+    -- the rotation
+    U.section(U.card(60), "ITEMS OF THE ROTATION", 66, 562)
+    local t = U.card(1300, 46)
+    S.timer = U.text(t, "", 1330, 562, 530, 19, { c = K.SOFT, a = "r" })
+    S.timerBar = U.bar(t, 1400, 590, 460, 6, K.RED)
     for slot = 1, FEATURED - 1 do
-        local c, rw = (slot - 1) % 4, math.floor((slot - 1) / 4)
-        local l = -234 + c * 294
-        local t = 172 + rw * 260
-        U.items[slot] = itemCard(U, slot, l, l + 282, t, t + 252, false)
+        local col, row = (slot - 1) % 6, math.floor((slot - 1) / 6)
+        local x, y, w, h = 42 + col * 303 - row * 10, 612 + row * 190, 336, 180
+        local s = h * K.SLANT
+        local g = U.card(x, 0, 44, K.E.back)
+        local c = { x = x, y = y }
+        c.body = U.slant(g, x, y, w, h, K.TILE)
+        c.back = U.slant(g, x + 0.27 * 60, y, w - 0.27 * 60, h - 60, K.TILE2)
+        c.line = U.slant(g, x + 0.27 * 56, y + h - 60, w - s + 1, 4, K.LINE)
+        c.pic = U.pic(g, nil, x + 100, y + 8, 10, 10)
+        c.name = U.text(g, "", x + 34, y + h - 48, w - s - 34, 15)
+        c.kind = U.text(g, SLOTS[slot].label, x + 28, y + h - 25, 150, 13, { c = K.GREY })
+        c.price = U.text(g, "", x + 128, y + h - 28, 148, 17, { c = K.GOLD, a = "r" })
+        -- white frame of the picked card, light edge under the cursor
+        c.top = U.slant(g, x + s - 2, y - 4, w - s + 3, 4, K.WHITE, 0)
+        c.bottom = U.slant(g, x - 1, y + h, w - s + 3, 4, K.WHITE, 0)
+        U.button(x + 26, y, w - 52, h, function() S.pick(slot) end, function(on)
+            c.over = on
+            local v = (on or S.sel == slot) and 1 or 0
+            c.bottom.fade(v, 90); c.top.fade(S.sel == slot and 1 or 0, 90)
+        end)
+        S.cards[slot] = c
+    end
+
+    -- shows an item in big; `quiet` = same item, only its state may have changed
+    function S.pick(slot, quiet)
+        S.sel = slot
+        local bridge = Case.bridge()
+        local id = S.ids and S.ids[slot] or 0
+        for k, c in ipairs(S.cards) do
+            local on = k == slot
+            c.top.fade(on and 1 or 0); c.bottom.fade((on or c.over) and 1 or 0)
+        end
+        S.back.enable(slot ~= FEATURED)
+        S.back.shape.fade(slot ~= FEATURED and 1 or 0); U.fade(S.back.label, slot ~= FEATURED and 1 or 0)
+        if id <= 0 or not bridge then
+            local text = bridge and ((slot == FEATURED) and "NO FEATURED ITEM" or "SOLD OUT") or "PROGRESSION MOD NOT LOADED"
+            S.tag.tint(K.TILE2); U.set(S.tagText, (slot == FEATURED) and "FEATURED" or SLOTS[slot].label, K.SOFT)
+            fitName(U, S.name, text, 1000, 72)
+            U.set(S.kind, ""); U.set(S.price, "")
+            U.set(S.info, bridge and "NEW ITEMS EVERY 8 HOURS" or "THE SHOP NEEDS THE LOCALPROGRESSION MOD BY @SWATCOOKIE")
+            U.image(S.pic, nil); U.fade(S.glow, 0)
+            S.buy.set("-"); S.buy.paint(K.TILE2, K.DIM)
+            S.color = nil
+            return
+        end
+        local kind, q = kindOf(bridge, id)
+        local rarity, owned, price = rarityOf(q), Case.owns(bridge, id), PRICES[q] or 500
+        S.color = rarity[2]
+        S.tag.tint(rarity[2]); U.set(S.tagText, rarity[1], K.INK)
+        U.set(S.kind, ((slot == FEATURED) and "FEATURED  " or "") .. (KIND_LABEL[kind] or ""))
+        fitName(U, S.name, Case.name(id), 1000, 72)
+        U.set(S.info, owned and "IT IS IN YOUR ARMORY" or "GOES STRAIGHT TO YOUR ARMORY")
+        U.set(S.price, owned and "" or (K.num(price) .. " RP"))
+        local rich = K.readRP() >= price
+        S.buy.set(owned and "OWNED" or "BUY")
+        S.buy.paint((owned or not rich) and K.TILE2 or K.GOLD, owned and K.GREEN or (rich and K.INK or K.GREY))
+        U.tint(S.glow, rarity[2])
+        U.image(S.pic, Case.image(id))
+        local x, y, w, h = U.itemRect(kind, 1180, 188, 620, 352)
+        if quiet then U.move(S.pic, x, y, w, h); U.fade(S.glow, 0.5); return end
+        U.drop("pick")
+        U.tween(0, 420, K.E.back, function(e)
+            local z = 0.86 + 0.14 * e
+            U.move(S.pic, x + w * (1 - z) / 2 + 60 * (1 - e), y + h * (1 - z) / 2, w * z, h * z)
+            U.fade(S.pic, math.min(1, e * 1.5))
+        end, nil, "pick")
+        U.tween(0, 420, K.E.out, function(e) U.fade(S.glow, 0.5 * e) end, nil, "pick")
+        if U.page == "shop" and U.ready then U.sparks(9, 1490, 380, rarity[2]) end
+    end
+    U.animate(function(tt)
+        if U.page ~= "shop" or not S.color then return end
+        U.move(S.glow, 960 - 20 * math.sin(tt), 60 - 14 * math.sin(tt), 1000 + 40 * math.sin(tt), 640 + 28 * math.sin(tt))
+    end)
+end
+
+local function refreshShop(U, bridge, rot)
+    local K, S = BR95UI, U.S
+    local ids = Case.pick(ITEMS_FILE, "BR95RS2", rot, #SLOTS, function(slot, item)
+        local s = SLOTS[slot]
+        return s.kinds[item.kind] and (tonumber(item.quality) or 0) >= (s.minQ or 0)
+    end)
+    local fresh = S.rot ~= rot
+    S.ids, S.rot = ids, rot
+    for slot, c in ipairs(S.cards) do
+        local id = ids and ids[slot] or 0
+        if id > 0 and bridge then
+            local kind, q = kindOf(bridge, id)
+            local rarity, owned = rarityOf(q), Case.owns(bridge, id)
+            local name = Case.name(id)
+            U.set(c.name, #name > 27 and (name:sub(1, 26) .. "..") or name, owned and K.GREY or K.WHITE)
+            U.set(c.kind, KIND_LABEL[kind] or SLOTS[slot].label)
+            U.set(c.price, owned and "OWNED" or (K.num(PRICES[q] or 500) .. " RP"), owned and K.GREEN or K.GOLD)
+            c.line.tint(rarity[2])
+            local x, y, w, h = U.itemRect(kind, c.x + 70, c.y + 7, 212, 106)
+            U.move(c.pic, x, y, w, h)
+            U.image(c.pic, Case.image(id), owned and 0.35 or 1)
+        else
+            U.set(c.name, bridge and "SOLD OUT" or "NOT LOADED", K.DIM); U.set(c.price, "")
+            c.line.tint(K.LINE); U.image(c.pic, nil)
+        end
+    end
+    S.pick(fresh and FEATURED or S.sel, not fresh)
+end
+
+-- ---------------- BOOSTS: one bonus for the next ranked match ----------------
+local function pageBoosts(U)
+    local K = BR95UI
+    local page = U.newPage("boosts")
+    U.backdrop(page.g, "menu_keyart_wz_ranked_how_to_play_layer_00", { left = 0.92, flat = 0.5, floor = 760, dark = 0.9 })
+    U.text(U.card(60), "BOOSTS", 60, 190, 900, 52)
+    U.text(U.card(60), "ONE AT A TIME, USED BY YOUR NEXT RANKED MATCH", 62, 254, 1100, 19, { c = K.SOFT })
+    local cards = {}
+    local DETAIL = {
+        { "LOSE THE MATCH: YOUR SR DOES NOT MOVE", "THE ENTRY COST COMES BACK TOO", "WIN THE MATCH: THE BOOST IS USED ALL THE SAME" },
+        { "WIN THE MATCH: THE SR YOU WON IS DOUBLED", "THE BONUS IS ADDED ON THE RESULT SCREEN", "LOSE THE MATCH: NOTHING MORE IS LOST" },
+    }
+    for k, bonus in ipairs(BONUSES) do
+        local x, y, w, h = 50 + (k - 1) * 900, 310, 920, 420
+        local g = U.card(x)
+        local c = {}
+        U.slant(g, x, y, w, h, K.TILE)
+        c.edge = U.stroke(g, x, y, h, 18, bonus.color)
+        U.pic(g, "ui_generic_glow", x + 560, y - 40, 420, 420, 0.5, bonus.color)
+        U.srIcon(g, x + 680, y + 60, 110)
+        U.text(g, (bonus.kind == 1) and "SAFE" or "X2", x + 680, y + 184, 176, 34, { c = bonus.color, a = "c" })
+        U.text(g, bonus.name, x + 156, y + 36, 500, 40)
+        U.text(g, bonus.info, x + 142, y + 94, 520, 19, { c = bonus.color })
+        for n, line in ipairs(DETAIL[k]) do U.text(g, line, x + 142 - n * 10, y + 104 + n * 36, 520, 15, { c = K.SOFT }) end
+        U.text(g, K.num(bonus.price) .. " RP", x + 78, y + 326, 260, 40, { c = K.GOLD })
+        c.btn = U.sbutton(g, x + 420, y + 316, 330, 64, "BUY", { c = K.GOLD, t = K.INK, size = 26 }, function()
+            if U.busy then return end
+            local res, err = Act.buyBonus(bonus)
+            if not res then U.say(err, K.RED); return end
+            U.reveal({ top = "ACTIVE FOR YOUR NEXT RANKED MATCH", name = bonus.name, color = bonus.color, image = K.SR, kind = "SR",
+                right = bonus.info .. ",  -" .. bonus.price .. " RP" })
+            U.refresh()
+        end)
+        cards[k] = c
+    end
+    local b = U.card(60, 0, 30)
+    U.slant(b, 50, 762, 1810, 84, K.TILE)
+    local mark = U.stroke(b, 50, 762, 84, 14, K.LINE)
+    U.text(b, "ACTIVE BONUS", 104, 778, 300, 16, { c = K.GREY })
+    local name = U.text(b, "", 98, 802, 900, 26)
+    U.text(b, "PROGRESSION MOD BY @SWATCOOKIE", 1240, 798, 580, 14, { c = K.DIM, a = "r" })
+    U.refreshBoosts = function()
+        local active = readBonus()
+        local label, color = "NONE: YOUR NEXT MATCH IS A NORMAL ONE", K.GREY
+        for k, c in ipairs(cards) do
+            local mine = BONUSES[k].kind == active
+            if mine then label, color = BONUSES[k].name .. ": WAITING FOR YOUR NEXT RANKED MATCH", BONUSES[k].color end
+            local can = active == 0 and K.readRP() >= BONUSES[k].price
+            c.btn.set(mine and "ACTIVE" or "BUY")
+            c.btn.paint(mine and K.GREEN or (can and K.GOLD or K.TILE2), (mine or can) and K.INK or K.GREY)
+        end
+        U.set(name, label, color); mark.tint(active == 0 and K.LINE or color)
     end
 end
 
--- ------------------------------------------------------------------
--- LOTTERY page: a reel that scrolls and slows down on the prize
--- ------------------------------------------------------------------
-local function buildLottery(U)
-    U.layer("lottery")
-    U.section("RANKED LOTTERY", -610, 124)
-    U.text("ONE DRAW = " .. LOTTERY_PRICE .. " RP  |  ITEM ALREADY OWNED = " .. LOTTERY_REFUND .. " RP BACK", 16, GREY, 100, 930, 132, 154, U.RIGHT, true)
-
-    -- odds: one bar cut by rarity, and a legend under it
-    local x = -610
+-- ---------------- LOTTERY: a reel that slows down on the prize ----------------
+local function pageLottery(U)
+    local K = BR95UI
+    local page = U.newPage("lottery")
+    U.backdrop(page.g, "menu_keyart_ranked_rewards_layer_00", { zoom = 2.6, left = 0.5, width = 1920, flat = 0.5, floor = 760, dark = 0.8 })
+    U.text(U.card(60), "LOTTERY", 60, 190, 900, 52)
+    U.text(U.card(60), "ONE SPIN = " .. LOTTERY_PRICE .. " RP.  AN ITEM YOU ALREADY OWN GIVES " .. LOTTERY_REFUND .. " RP BACK", 62, 254, 1300, 19, { c = K.SOFT })
+    -- odds: one bar cut by rarity, its legend under it
+    local o = U.card(60)
+    local x = 60
     for q = 0, 5 do
-        local w = 1540 * LOTTERY_ODDS[q] / 100
-        U.box(RARITY[q][2], 1, x, x + math.max(2, w - 2), 176, 200)
+        local w = 1800 * LOTTERY_ODDS[q] / 100
+        U.box(o, x, 304, math.max(3, w - 3), 12, RARITY[q][2], 1)
         x = x + w
-        local l = -610 + q * 257
-        U.disc(RARITY[q][2], 1, l, l + 14, 214, 228)
-        U.text(RARITY[q][1] .. "  " .. LOTTERY_ODDS[q] .. "%", 16, RARITY[q][2], l + 22, l + 250, 210, 232, U.LEFT, true)
+        U.stroke(o, 60 + q * 300, 330, 18, 6, RARITY[q][2])
+        U.text(o, RARITY[q][1] .. "  " .. LOTTERY_ODDS[q] .. "%", 82 + q * 300, 330, 270, 16, { c = RARITY[q][2] })
     end
 
-    local pool = {}
-    local bridge = Case.bridge()
+    -- what runs on the reel: a sample of the real items
+    local pool, bridge = {}, Case.bridge()
     if bridge then
         local rows = Case.rows(bridge)
-        local step = math.max(1, math.floor(#rows / 40))
-        for k = 1, #rows, step do
+        for k = 1, #rows, math.max(1, math.floor(#rows / 44)) do
             local item = rows[k].item
-            local image = item and Case.image(item.id)
-            if image then pool[#pool + 1] = { image = image, quality = tonumber(item.quality) or 0 } end
+            if item and Case.image(item.id) then pool[#pool + 1] = { image = Case.image(item.id), quality = tonumber(item.quality) or 0, kind = item.kind } end
         end
     end
-
-    -- the centre: a glow and a frame that stay; the cards run under the frame
-    local RT, RB, W, N = 270, 510, 236, 9
-    local glow = U.disc(GOLD, 0.15, CX - 200, CX + 200, RT - 80, RB + 80)
+    local RT, RH, W, CW, N = 392, 270, 262, 312, 10
+    local band = U.card(0, 0, 0)
+    U.box(band, 0, RT - 22, 1920, RH + 44, 0x0D1014, 1)
     local slots = {}
     for k = 1, N do
-        local s = {}
-        s.body = U.box(CARD, 1, CX - 110, CX + 110, RT, RB)
-        s.back = U.box(EDGE, 0.25, CX - 110, CX + 110, RT, RB - 8)
-        s.pic = U.picture(CX - 100, CX + 100, RT + 20, RB - 28, nil)
-        s.bar = U.box(GREY, 1, CX - 110, CX + 110, RB - 8, RB)
-        s.j = nil
-        slots[k] = s
+        slots[k] = { body = U.slant(band, 0, RT, CW, RH, K.TILE2), pic = U.pic(band, nil, 0, 0, 1, 1), bar = U.slant(band, 0, RT + RH - 8, 200, 8, K.LINE) }
     end
-    local frame = {}
-    for k, r in ipairs({ { -124, 124, RT - 14, RT - 10 }, { -124, 124, RB + 10, RB + 14 }, { -124, -120, RT - 14, RB + 14 }, { 120, 124, RT - 14, RB + 14 } }) do
-        frame[k] = U.box(GOLD, 1, CX + r[1], CX + r[2], r[3], r[4])
-    end
-    local prizeName = U.text("", 40, WHITE, -610, 930, 536, 586, U.CENTER, true)
-    local prizeInfo = U.text("", 22, GREY, -610, 930, 588, 620, U.CENTER, true)
-
-    local L = { o = 0, spin = false }
+    U.fadeX(band, 0, RT - 22, 520, RH + 44, 0x0D1014, 1, 0, 26)
+    U.fadeX(band, 1400, RT - 22, 520, RH + 44, 0x0D1014, 0, 1, 26)
+    -- the frame in the middle
+    local s = RH * K.SLANT
+    local fx = 960 - CW / 2
+    local marks = { U.slant(band, fx + s - 4, RT - 14, CW - s + 6, 6, K.WHITE), U.slant(band, fx - 3, RT + RH + 8, CW - s + 6, 6, K.WHITE) }
+    local L = { o = 0 }
     local function itemAt(j)
         if L.prizeJ and j == L.prizeJ then return L.prize end
         if #pool == 0 then return nil end
         return pool[(j * 7 + 3) % #pool + 1]
     end
-    -- places the 9 cards for the reel offset L.o (card j sits at CX + j * W - o)
+    -- card j sits at the middle + j * W - L.o
     local function paint()
         local first = math.floor(L.o / W) - 4
         for j = first, first + N - 1 do
-            local s = slots[j % N + 1]
-            local x = CX + j * W - L.o
-            local d = math.abs(x - CX)
-            local a = math.max(0, math.min(1, 1 - (d - 2.2 * W) / (1.3 * W)))
-            if s.j ~= j then
-                s.j = j
+            local c = slots[j % N + 1]
+            local cx = 960 + j * W - L.o
+            if c.j ~= j then
+                c.j = j
                 local it = itemAt(j)
-                U.setPicture(s.pic, it and it.image)
-                U.tint(s.bar, it and (RARITY[it.quality] or RARITY[0])[2] or GREY)
-                s.picOn = it ~= nil
+                c.it = it
+                U.image(c.pic, it and it.image)
+                c.bar.color = it and rarityOf(it.quality)[2] or K.LINE
+                c.bar.tint(c.bar.color)
             end
-            U.move(s.body, x - 110, x + 110, RT, RB); U.fade(s.body, a)
-            U.move(s.back, x - 110, x + 110, RT, RB - 8); U.fade(s.back, 0.25 * a)
-            U.move(s.pic, x - 100, x + 100, RT + 20, RB - 28); U.fade(s.pic, s.picOn and a or 0)
-            U.move(s.bar, x - 110, x + 110, RB - 8, RB); U.fade(s.bar, a)
+            c.body.move(cx - CW / 2, RT, CW, RH)
+            c.bar.move(cx - CW / 2, RT + RH - 8, CW - s + 2, 8)
+            if c.it then
+                local px, py, pw, ph = U.itemRect(c.it.kind, cx - 105, RT + 14, 210, RH - 36)
+                U.move(c.pic, px, py, pw, ph)
+            end
         end
     end
     paint()
-
-    U.lotteryBtn = U.button(CX - 210, CX + 210, 650, 730, "PLAY - " .. LOTTERY_PRICE .. " RP", function()
+    local r = U.card(60, 0, 30)
+    local name = U.text(r, "", 260, 712, 1400, 44, { a = "c" })
+    local info = U.text(r, "THE CARD THAT STOPS IN THE MIDDLE IS YOURS", 260, 772, 1400, 20, { a = "c", c = K.SOFT })
+    U.lotteryBtn = U.sbutton(r, 755, 830, 410, 78, "SPIN   " .. LOTTERY_PRICE .. " RP", { c = K.RED, size = 30 }, function()
         if L.spin or U.busy then return end
         local res, err = Act.lottery()
-        if not res then U.set(prizeInfo, err, RED) return end
-        L.res = res
-        L.prize = { image = Case.image(res.id), quality = res.quality }
-        L.prizeJ = math.floor(L.o / W) + 34
+        if not res then U.set(info, err, K.RED); return end
+        local kind = kindOf(Case.bridge(), res.id)
+        L.prize = { image = Case.image(res.id), quality = res.quality, kind = kind }
+        L.prizeJ = math.floor(L.o / W) + 36
         L.from, L.spin = L.o, true
-        for _, s in ipairs(slots) do s.j = nil end
-        U.set(prizeName, ""); U.set(prizeInfo, "")
-        for _, f in ipairs(frame) do U.tint(f, GOLD) end
-        -- 34 cards in 4.6 s, fast then slowing down onto the prize
-        U.tween(0, 4600, EASE.quart, function(e)
+        for _, c in ipairs(slots) do c.j = nil end
+        U.set(name, ""); U.set(info, "")
+        for _, m in ipairs(marks) do m.tint(K.WHITE) end
+        U.refreshRP()
+        -- 36 cards in 4.6 s, fast then slowing down onto the prize
+        U.tween(0, 4600, K.E.quart, function(e)
             L.o = L.from + (L.prizeJ * W - L.from) * e
             if e < 1 then return end
             L.spin = false
-            local rarity = RARITY[res.quality] or RARITY[0]
-            local name = Case.name(res.id)
-            for _, f in ipairs(frame) do U.tint(f, rarity[2]) end
-            U.tint(glow, rarity[2])
-            U.set(prizeName, name, rarity[2])
-            if res.duplicate then
-                U.set(prizeInfo, rarity[1] .. "  |  ALREADY OWNED: +" .. LOTTERY_REFUND .. " RP BACK", GOLD)
-                U.reveal({ top = "DUPLICATE  -  " .. LOTTERY_REFUND .. " RP BACK", name = name, color = rarity[2], image = L.prize.image, right = rarity[1] })
-            else
-                U.set(prizeInfo, rarity[1] .. "  |  NEW ITEM", WHITE)
-                U.reveal({ top = "LOTTERY WIN", name = name, color = rarity[2], image = L.prize.image, right = rarity[1] })
-            end
+            local rarity = rarityOf(res.quality)
+            for _, m in ipairs(marks) do m.tint(rarity[2]) end
+            U.set(name, Case.name(res.id), rarity[2])
+            U.set(info, rarity[1] .. (res.duplicate and (",  ALREADY OWNED: +" .. LOTTERY_REFUND .. " RP BACK") or ",  NEW ITEM"), res.duplicate and K.GOLD or K.WHITE)
+            unlocked(U, res.id, res.duplicate and "ALREADY OWNED" or "LOTTERY WIN", rarity[1] .. (res.duplicate and (",  " .. LOTTERY_REFUND .. " RP BACK") or ""))
             U.refresh()
         end, nil, "reel")
     end)
-    U.text("THE CARD THAT STOPS IN THE FRAME IS YOURS", 15, GREY, -610, 930, 744, 764, U.CENTER)
-
-    U.animate(function(t, dt)
+    U.animate(function(_, dt)
+        if U.page ~= "lottery" or U.busy then return end
         -- idle: the reel drifts slowly
         if not L.spin then L.o = L.o + dt * 0.05 end
-        if U.page == "lottery" then paint() end
-        U.fade(glow, 0.12 + 0.08 * math.sin(t * 2.5))
+        paint()
     end)
 end
 
--- ------------------------------------------------------------------
--- UPGRADE page: 4 items (rare..ultra), 5 stakes, a bar with the win zone
--- ------------------------------------------------------------------
-local function buildUpgrade(U)
-    U.layer("upgrade")
-    U.section("1. PICK THE ITEM YOU WANT", -610, 124)
-    local G = { sel = 1, stake = 3, spin = false }
+-- ---------------- UPGRADE: an item, a stake, a bar with the win zone ----------------
+local function pageUpgrade(U)
+    local K = BR95UI
+    local page = U.newPage("upgrade")
+    U.backdrop(page.g, "menu_keyart_ranked_rewards_layer_00", { zoom = 2.6, left = 0.5, width = 1920, flat = 0.5, floor = 860, dark = 0.8 })
+    local G = { sel = 1, stake = 3, cards = {}, stakes = {} }
     U.upgrade = G
-    G.cards = {}
+    U.section(U.card(60), "1.  PICK THE ITEM YOU WANT", 66, 192)
     for k = 1, 4 do
-        local l = -620 + (k - 1) * 392
-        local r = l + 376
         local q = k + 1
-        U.group()
-        local card = { id = 0, quality = q }
-        card.frame = U.box(RARITY[q][2], 1, l, r, 172, 420)
-        U.box(CARD, 1, l + 2, r - 2, 174, 418)
-        card.back = U.box(RARITY[q][2], 0.22, l + 2, r - 2, 174, 290)
-        card.image = U.picture(l + 100, r - 100, 180, 286, nil)
-        U.text(RARITY[q][1], 15, RARITY[q][2], l + 12, r - 12, 294, 314, U.LEFT, true)
-        card.name = U.text("", 18, WHITE, l + 12, r - 12, 316, 342, U.LEFT, true)
-        U.text("VALUE " .. PRICES[q] .. " RP", 15, GREY, l + 12, r - 12, 344, 364, U.LEFT)
-        card.sel = U.box(CYAN, 0, l, r, 420, 426)
-        U.button(l + 12, r - 12, 372, 410, "SELECT", function()
+        local x, y, w, h = 44 + (k - 1) * 444, 230, 486, 206
+        local s = h * K.SLANT
+        local g = U.card(x, 0, 44, K.E.back)
+        local c = { id = 0, x = x, y = y }
+        c.body = U.slant(g, x, y, w, h, K.TILE)
+        U.stroke(g, x, y, h, 14, RARITY[q][2])
+        c.pic = U.pic(g, nil, 0, 0, 1, 1)
+        U.text(g, RARITY[q][1], x + 78, y + 18, 190, 17, { c = RARITY[q][2] })
+        c.name = U.text(g, "", x + 60, y + 104, 200, 18)
+        c.kind = U.text(g, "", x + 70, y + 46, 190, 14, { c = K.GREY })
+        U.text(g, "VALUE " .. K.num(PRICES[q]) .. " RP", x + 40, y + 164, 230, 17, { c = K.GOLD })
+        c.top = U.slant(g, x + s - 2, y - 4, w - s + 3, 4, K.WHITE, 0)
+        c.bottom = U.slant(g, x - 1, y + h, w - s + 3, 4, K.WHITE, 0)
+        U.button(x + 30, y, w - 60, h, function()
             if G.spin or U.busy then return end
             G.sel = k
-            U.flash(card.flash, CYAN)
             U.refresh()
-        end)
-        card.flash = U.box(WHITE, 0, l, r, 172, 420)
-        U.ungroup()
-        U.animate(function(tt)
-            if k == G.sel then U.fade(card.sel, 0.6 + 0.4 * math.sin(tt * 5)) end
-        end)
-        G.cards[k] = card
+        end, function(on) c.bottom.fade((on or G.sel == k) and 1 or 0, 90) end)
+        G.cards[k] = c
     end
 
-    U.section("2. STAKE YOUR RP", -610, 440)
-    G.summary = U.text("", 18, WHITE, 200, 930, 446, 472, U.RIGHT, true)
-    G.stakeMarks = {}
+    U.section(U.card(60), "2.  STAKE YOUR RP", 66, 470)
+    local sg = U.card(60)
     for k, stake in ipairs(STAKES) do
-        local l = -620 + (k - 1) * 314
-        G.stakeMarks[k] = U.box(CYAN, 0, l, l + 298, 526, 530)
-        U.button(l, l + 298, 484, 524, stake .. " RP", function()
+        G.stakes[k] = U.sbutton(sg, 56 + (k - 1) * 361, 508, 366, 54, stake .. " RP", { size = 22 }, function()
             if G.spin or U.busy then return end
             G.stake = k
             U.refresh()
         end)
     end
 
-    -- the bar: 0..100 % over 1440 px, green zone = chance, the marker stops on the roll
-    local BL, BW = CX - 720, 1440
-    U.box(EDGE, 1, BL - 4, BL + BW + 4, 556, 610)
-    U.box(LINE, 1, BL, BL + BW, 560, 606)
-    G.zone = U.box(GREEN, 0.85, BL, BL + 1, 560, 606)
-    G.marker = U.box(WHITE, 1, BL - 4, BL + 4, 546, 620)
-    G.chanceText = U.text("", 44, GREEN, CX - 400, CX + 400, 626, 676, U.CENTER, true)
-    U.text("CHANCE = STAKE / ITEM VALUE  (MAX " .. MAX_CHANCE .. "%)", 15, GREY, CX - 400, CX + 400, 678, 698, U.CENTER)
-    G.result = U.text("", 24, WHITE, -610, 930, 816, 850, U.CENTER, true)
-
+    -- the bar: 0..100 % over 1500 px, green zone = chance, the marker stops on the roll
+    local b = U.card(60, 0, 30)
+    local BL, BW, BT, BH = 210, 1500, 636, 54
+    U.slant(b, BL - 14, BT, BW + 28, BH, K.LINE)
+    G.zone = U.slant(b, BL - 14, BT, 30, BH, K.GREEN)
+    for k = 1, 9 do U.stroke(b, BL + BW * k / 10 - 8, BT + BH - 12, 12, 2, K.DIM) end
+    G.marker = U.slant(b, BL, BT - 12, 32, BH + 24, K.WHITE)
+    G.chance = U.text(b, "", 460, 712, 1000, 60, { a = "c", c = K.GREEN })
+    U.text(b, "CHANCE = STAKE / ITEM VALUE  (MAX " .. MAX_CHANCE .. "%)", 460, 786, 1000, 16, { a = "c", c = K.GREY })
+    G.result = U.text(b, "", 260, 924, 1400, 24, { a = "c" })
     local function place(pct, shake)
         local x = BL + BW * math.max(0, math.min(100, pct)) / 100 + (shake or 0)
-        U.move(G.marker, x - 4, x + 4, 546, 620)
+        G.marker.move(x - 16, BT - 12, 32, BH + 24)
     end
     place(0)
-
-    U.button(CX - 210, CX + 210, 720, 800, "UPGRADE", function()
+    G.setZone = function(pct) G.zone.move(BL - 14, BT, math.max(30, BW * pct / 100 + 22), BH) end
+    U.sbutton(b, 755, 826, 410, 76, "UPGRADE", { c = K.RED, size = 30 }, function()
         if G.spin or U.busy then return end
         local card = G.cards[G.sel]
         if not card or card.id <= 0 then return end
         local res, err = Act.upgrade(card.id, STAKES[G.stake])
-        if not res then U.set(G.result, err, RED) return end
+        if not res then U.set(G.result, err, K.RED); return end
         -- where the marker stops: inside the zone on a win, outside on a loss
         local land
         if res.won then land = math.max(1, res.chance * (0.1 + 0.8 * math.random()))
         else land = res.chance + (100 - res.chance) * (0.1 + 0.8 * math.random()) end
         G.spin = true
         U.set(G.result, "")
+        U.refreshRP()
         -- 3 passes over the bar in 4.2 s, slowing down, ending on `land`
-        U.tween(0, 4200, EASE.out, function(e)
+        U.tween(0, 4200, K.E.out, function(e)
             local pos = ((300 + land) * e) % 200
             place(pos <= 100 and pos or 200 - pos)
             if e < 1 then return end
             place(land)
             G.spin = false
-            local rarity = RARITY[res.quality] or RARITY[0]
-            local name = Case.name(res.id)
             if res.won then
-                U.flash(card.flash, rarity[2])
-                U.set(G.result, "UPGRADE SUCCESS: " .. name, GREEN)
-                U.reveal({ top = "UPGRADE SUCCESS", name = name, color = rarity[2], image = Case.image(res.id),
-                    right = rarity[1] .. "   |   " .. res.chance .. "% CHANCE" })
+                U.set(G.result, "UPGRADE SUCCESS: " .. Case.name(res.id), K.GREEN)
+                unlocked(U, res.id, "UPGRADE SUCCESS", rarityOf(res.quality)[1] .. ",  " .. res.chance .. "% CHANCE")
             else
-                U.set(G.result, "MISSED - " .. res.paid .. " RP LOST", RED)
+                U.set(G.result, "MISSED: " .. K.num(res.paid) .. " RP LOST", K.RED)
                 U.miss()
-                -- the marker shakes and the bar flashes red
-                U.tween(0, 520, EASE.out, function(s) place(land, math.sin(s * 40) * 14 * (1 - s)) end)
-                U.flash(G.zone, RED)
-                U.tween(650, 1, EASE.out, function(s) if s >= 1 then U.tint(G.zone, GREEN); U.fade(G.zone, 0.85) end end)
+                U.tween(0, 520, K.E.out, function(x) place(land, math.sin(x * 40) * 14 * (1 - x)) end, nil, "upg")
+                G.zone.tint(K.RED); U.after(700, function() G.zone.tint(K.GREEN, 200) end, "zonecolor")
             end
             U.refresh()
         end, nil, "upg")
     end)
 end
 
--- ------------------------------------------------------------------
--- refresh + page switch
--- ------------------------------------------------------------------
-local function refreshShop(U, bridge, rot)
-    local ids = Case.pick(ITEMS_FILE, "BR95RS2", rot, #SLOTS, function(slot, item)
-        local s = SLOTS[slot]
-        return s.kinds[item.kind] and (tonumber(item.quality) or 0) >= (s.minQ or 0)
-    end)
-    for slot, card in ipairs(U.items) do
-        local id = ids and ids[slot] or 0
-        if id > 0 and bridge then
-            local kind, quality = Case.info(bridge, id)
-            local rarity = RARITY[quality] or RARITY[0]
-            card.id, card.quality = id, quality
-            U.tint(card.frame, rarity[2]); U.tint(card.back, rarity[2])
-            if quality < 3 then U.fade(card.frame, 1) end
-            if card.glow then U.tint(card.glow, rarity[2]) end
-            if card.kind then U.set(card.kind, KIND_LABEL[kind] or "") end
-            U.set(card.rarity, rarity[1], rarity[2])
-            U.set(card.name, Case.name(id), WHITE)
-            U.set(card.price, (PRICES[quality] or 500) .. " RP")
-            U.setPicture(card.image, Case.image(id))
-            card.owned = Case.owns(bridge, id)
-            U.set(card.btnText, card.owned and "OWNED" or "BUY", card.owned and GREY or WHITE)
-            U.fade(card.dim, card.owned and 0.55 or 0)
-            U.set(card.stamp, card.owned and "ALREADY OWNED" or "")
-        else
-            card.id = 0
-            U.set(card.rarity, "")
-            U.set(card.name, bridge and ((slot == FEATURED) and "NO FEATURED ITEM THIS ROTATION" or "SOLD OUT")
-                or "PROGRESSION MOD NOT LOADED", GREY)
-            U.set(card.price, "")
-            U.setPicture(card.image, nil)
-            U.set(card.btnText, "-")
-            U.fade(card.dim, 0); U.set(card.stamp, "")
-        end
-    end
-    local active = readBonus()
-    for k, card in ipairs(U.bonusCards) do
-        local mine = (BONUSES[k].kind == active)
-        U.set(card.state, mine and "ACTIVE - WAITING FOR YOUR NEXT RANKED MATCH" or (active ~= 0 and "ANOTHER BONUS IS ACTIVE" or ""), mine and GREEN or GREY)
-        U.set(card.btnText, mine and "ACTIVE" or "BUY", mine and GREEN or WHITE)
-    end
-    local name, color = "NONE", DIM
-    for _, bonus in ipairs(BONUSES) do if bonus.kind == active then name, color = bonus.name, bonus.color end end
-    U.set(U.bonusText, name, color)
-end
-
 local function refreshUpgrade(U, bridge, rot)
-    local G = U.upgrade
+    local K, G = BR95UI, U.upgrade
     local ids = Case.pick(UPGRADE_FILE, "BR95RU2", rot, 4, function(slot, item) return tonumber(item.quality) == slot + 1 end)
-    for k, card in ipairs(G.cards) do
-        local id = ids and ids[k] or 0
-        card.id = (bridge and id) or 0
-        if k ~= G.sel then U.fade(card.sel, 0) end
-        if card.id > 0 then
-            U.set(card.name, Case.name(id) .. (Case.owns(bridge, id) and "  (OWNED)" or ""), WHITE)
-            U.setPicture(card.image, Case.image(id))
+    for k, c in ipairs(G.cards) do
+        local id = bridge and ids and ids[k] or 0
+        c.id = id
+        c.top.fade(k == G.sel and 1 or 0, 90); c.bottom.fade(k == G.sel and 1 or 0, 90)
+        c.body.tint(k == G.sel and K.TILE2 or K.TILE, 90)
+        if id > 0 then
+            local kind = kindOf(bridge, id)
+            local name = Case.name(id)
+            U.set(c.name, #name > 16 and (name:sub(1, 15) .. "..") or name, K.WHITE)
+            U.set(c.kind, (KIND_LABEL[kind] or "ITEM") .. (Case.owns(bridge, id) and ", OWNED" or ""))
+            local x, y, w, h = U.itemRect(kind, c.x + 250, c.y + 14, 186, 178)
+            U.move(c.pic, x, y, w, h); U.image(c.pic, Case.image(id))
         else
-            U.set(card.name, bridge and "NONE THIS ROTATION" or "PROGRESSION MOD NOT LOADED", GREY)
-            U.setPicture(card.image, nil)
+            U.set(c.name, bridge and "NONE NOW" or "NOT LOADED", K.DIM); U.set(c.kind, "")
+            U.image(c.pic, nil)
         end
     end
-    for k in ipairs(STAKES) do U.fade(G.stakeMarks[k], (k == G.stake) and 1 or 0) end
-    local quality = G.sel + 1
-    local chance = Act.chance(STAKES[G.stake], quality)
-    U.set(G.chanceText, chance .. "%")
-    U.set(G.summary, "STAKE " .. STAKES[G.stake] .. " RP  |  VALUE " .. PRICES[quality] .. " RP")
-    -- the green zone grows / shrinks smoothly to the new chance
-    local from = G.zoneW or 1
-    local to = math.max(1, 1440 * chance / 100)
-    G.zoneW = to
+    for k, b in ipairs(G.stakes) do b.paint(k == G.stake and K.WHITE or K.TILE2, k == G.stake and K.INK or K.SOFT) end
+    local chance = Act.chance(STAKES[G.stake], G.sel + 1)
+    local from = G.shown or 0
+    G.shown = chance
+    U.set(G.chance, chance .. "%")
     U.drop("zone")
-    U.tween(0, 300, EASE.out, function(e)
-        local w = from + (to - from) * e
-        U.move(G.zone, CX - 720, CX - 720 + w, 560, 606)
-    end, nil, "zone")
+    U.tween(0, 320, K.E.out, function(e) G.setZone(from + (chance - from) * e) end, nil, "zone")
 end
 
-local function build(menu, controller)
+local function build(controller)
+    local K = BR95UI
     pcall(math.randomseed, now())
-    local root = LUI.UIElement.new(); root.id = MENU
-    root:SetAnchorsAndPosition(0.5, 0.5, 0, 1, -960, 960, 0, 1080)
-    local U = newUI(root, controller)
-
-    -- background behind every page: key art under a purple tint, blue column on the left
-    local back = LUI.UIElement.new()
-    back:SetAnchorsAndPosition(0, 1, 0, 1, 0, 1920, 0, 1080)
-    root:addElement(back)
-    U.P = back
-    U.picture(-630, 950, 110, 990, BACK_ART)
-    U.fade(U.box(MAIN, 0.86, -630, 950, 110, 990), 0.86)
-    U.box(SIDE, 0.96, -950, -640, 110, 990)
-    local top = U.box(GOLD, 1, -630, 950, 110, 113)
-    U.animate(function(t) U.fade(top, 0.7 + 0.3 * math.sin(t * 3)) end)
-
-    buildShop(U)
-    buildLottery(U)
-    buildUpgrade(U)
-    buildCommon(U)   -- last: drawn over the pages (column, reveal)
-
-    function U.say(str, color) U.set(U.status, str, color or WHITE) end
+    local U, root = K.new(MENU, controller, K.GOLD)
+    pageShop(U); pageBoosts(U); pageLottery(U); pageUpgrade(U)
+    local bar = U.nav({ { "shop", "SHOP", 150 }, { "boosts", "BOOSTS", 170 }, { "lottery", "LOTTERY", 180 }, { "upgrade", "UPGRADE", 180 } },
+        function(name) if not U.busy and not (U.upgrade.spin) then U.show(name) end end)
+    U.wallet(bar)
+    U.finish()
 
     function U.refresh()
-        local bridge = Case.bridge()
-        local rot = rotation()
+        local bridge, rot = Case.bridge(), rotation()
         U.rot = rot
-        U.rpTarget = readRP()
         pcall(refreshShop, U, bridge, rot)
         pcall(refreshUpgrade, U, bridge, rot)
+        pcall(U.refreshBoosts)
+        U.refreshRP()
     end
-
-    function U.show(name)
-        U.page = name
-        U.drop("page")
-        for pageName, layer in pairs(U.layers) do
-            if pageName ~= "common" then pcall(layer.SetAlpha, layer, (pageName == name) and 1 or 0, (pageName == name) and 220 or 0) end
-        end
-        for pageName, list in pairs(U.buttons) do
-            if pageName ~= "common" then
-                for _, entry in ipairs(list) do
-                    local t = (pageName == name) and entry.t or 4000
-                    pcall(entry.btn.SetAnchorsAndPosition, entry.btn, 0.5, 0.5, 0, 1, entry.l, entry.r, t, t + (entry.b - entry.t))
-                end
-            end
-        end
-        -- the cards of the page pop in one after the other
-        for k, g in ipairs(U.groups[name] or {}) do U.enter(g, 60 + k * 45, 460, 0, 40, EASE.back, "page") end
-        -- the nav mark glides to the page button
-        local from, to = U.navY, U.navT[name] or U.navY
-        U.drop("mark")
-        U.tween(0, 280, EASE.out, function(e)
-            U.navY = from + (to - from) * e
-            U.move(U.navMark, -944, -936, U.navY, U.navY + 46)
-            U.move(U.navWash, -936, -652, U.navY, U.navY + 46)
-        end, nil, "mark")
-        pcall(U.refresh)
-    end
-
-    -- one 16 ms timer for everything that moves (timed with the clock)
-    local last, sinceRefresh = nil, 0
-    root:registerEventHandler("br95_rshop_frame", function()
-        local ms = os.clock() * 1000
-        local dt = last and math.max(0, math.min(100, ms - last)) or 16
-        last = ms
-        U.runTweens(ms)
-        local t = ms / 1000
-        for _, fn in ipairs(U.anims) do pcall(fn, t, dt) end
-        sinceRefresh = sinceRefresh + dt
-        if sinceRefresh > 10000 then sinceRefresh = 0; pcall(U.refresh) end
+    -- rotation timer (every second), new items when it ends, a refresh every 10 s
+    local lastSec
+    U.animate(function()
+        local sec = now()
+        if sec == lastSec then return end
+        lastSec = sec
+        local left = ROTATION - sec % ROTATION
+        U.set(U.S.timer, "NEW ITEMS IN " .. clock(left))
+        U.S.timerBar(1 - left / ROTATION)
+        if not U.busy and not U.upgrade.spin and ((U.rot and rotation() ~= U.rot) or sec % 10 == 0) then pcall(U.refresh) end
     end)
-    root:addElement(LUI.UITimer.new({ interval = 16, event = "br95_rshop_frame", disposable = false, eventTarget = root }))
-
     U.show("shop")
-    U.say("ITEMS, LOTTERY AND UPGRADE USE YOUR RANKED POINTS", GREY)
+    U.refresh()
+    U.ready = true
     return root
 end
 
-local function install()
-    if state.installed then return true end
-    if type(MenuBuilder) ~= "table" or type(MenuBuilder.registerType) ~= "function" then return false end
-    if type(MAINMENUTABS) ~= "table" or type(MAINMENUTABS.TabData) ~= "table" or type(MAINMENUTABS.Layouts) ~= "table" then return false end
-
-    MenuBuilder.registerType(MENU, function(menu, options)
-        local controller = type(options) == "table" and options.controllerIndex or 0
-        local ok, result = pcall(build, menu, controller)
-        if ok and result then return result end
-        local root = LUI.UIElement.new(); root.id = MENU
-        root:SetAnchorsAndPosition(0.5, 0.5, 0, 1, -960, 960, 0, 1080)
-        local msg = LUI.UIText.new()
-        msg:SetAnchorsAndPosition(0.5, 0.5, 0, 1, -770, 770, 300, 420)
-        pcall(function() msg:setText("RANKED SHOP ERROR: " .. tostring(result)) end)
-        root:addElement(msg)
-        return root
-    end)
-
-    local data = MAINMENUTABS.TabData
-    if not data[MENU] then
-        local sound = type(data.CustomizeMenu) == "table" and data.CustomizeMenu.menuSound or nil
-        data[MENU] = { menuName = MENU, name = "RANKED SHOP", menuSound = sound,
-            -- shown in the ranked playlist lobby (same test as br95_ranked_official_post.lua)
-            isHidden = function() return (readText(IO .. "br95_mode.txt") or ""):match("^BR95M1|(%d)") ~= "1" end,
-            isDisabled = function() return false end,
-            onFocusCallback = function() return true end, menuSpecificCallback = function() end }
-    end
-
-    -- same lobbies as the RANKED tab (br95_ranked_post.lua), right after it
-    for _, lobby in ipairs({ "WarzonePrivateMatchLobby", "PrivateMatchLobby", "MPSystemLinkLobby" }) do
-        local layout = MAINMENUTABS.Layouts[lobby]
-        if type(layout) == "table" then
-            local present, after = false, nil
-            for i, entry in ipairs(layout) do
-                if entry == MENU then present = true end
-                if entry == "BR95RankedMenu" then after = i end
-            end
-            if not present then
-                if after then table.insert(layout, after + 1, MENU) else table.insert(layout, MENU) end
-            end
-        end
-    end
-
-    state.installed = true
-    return true
-end
-
-local function tryInstall()
-    local ok, err = pcall(install)
-    if not ok then state.error = tostring(err) end
-end
-
-tryInstall()
-
-if not state.installed and LUI and LUI.UIRoot and type(LUI.UIRoot.init) == "function" then
-    local original = LUI.UIRoot.init
-    LUI.UIRoot.init = function(root, ...)
-        local result = original(root, ...)
-        tryInstall()
-        return result
-    end
-end
+-- the game does not load the files in the order of their names: the tab waits in a queue for the kit
+BR95UITabs = BR95UITabs or {}
+BR95UITabs[#BR95UITabs + 1] = { state, { menu = MENU, name = "RANKED SHOP", build = build } }
+if BR95UI then BR95UI.installTabs() end

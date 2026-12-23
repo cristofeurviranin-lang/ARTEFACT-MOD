@@ -203,6 +203,8 @@ local function finishMatch(p)
     end
     writeText(STREAK_FILE, "BR95W1|" .. streak .. "|" .. best .. "|END")
     writeText(RP_FILE, "BR95P1|" .. (readRP() + rp) .. "|END")
+    -- details for the match history (the damage is not sent to the friends)
+    writeText(DIR .. "br95_ranked_extra.txt", "BR95E1|" .. p.kills .. "|" .. (p.place > 0 and p.place or -1) .. "|" .. p.knocks .. "|" .. p.assists .. "|-1|END")
     -- active 0 = result not seen yet: the end screen of br95_ranked_hud_post.lua
     writeLive(prof.sr, p.kills, p.deaths, prof.last, 0)
 end

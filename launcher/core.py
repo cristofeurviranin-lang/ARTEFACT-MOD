@@ -629,6 +629,14 @@ def build_player_pack():
 #                                     updated|created|discord|END rows (M| = the player outside the list)
 #   br95_wr_status.txt   job -> game  BR95WS1|state|message|time|END (written every few seconds)
 #   br95_wr_hint.txt     job -> game  BR95WH1|CC|END (Windows region: the tab picks it first)
+# Clans (Ranked 0.7, CLANS tab), same job:
+#   br95_clan_request.txt game -> job BR95CQ1|number|action|field|field..|END (create, edit: name, tag, motto,
+#                                     emblem, color; join: code; kick, lead: player id; leave; code)
+#   br95_clan_reply.txt  job -> game  BR95CR1|number|answer of the server|END
+#   br95_clan_me.txt     job -> game  BR95CM1|clan id|leader 1/0|invite code|END (empty id = no clan)
+#   br95_clan_board.txt  job -> game  BR95CB1|fetched|clans|season|state|END, then per clan C|place|id|name|tag|
+#                                     motto|emblem|color|sr|created|END and its members U|id|leader|joined|name|
+#                                     country|avatar|title|sr|matches|kills|deaths|wins|updated|banned|END
 
 WZ_SYNC_MODS = {"br95_ranked_v1"}
 WZ_TAB_FILE = os.path.join("jupiter", "Assets", "Lua", "br95_ranked_tab_world_post.lua")
@@ -643,12 +651,13 @@ WZ_KEY = "sb_publishable_swYoipVjKkhnSK7spKFsOA_3f39aq8p"   # public key: reads 
 WZ_COLUMNS = ("player_id,name,country,sr,best_sr,matches,kills,deaths,wins,season,"
               "avatar,banner,title,weapon,discord,is_bot,updated_at,created_at,banned")
 # seasons = time between two wipes, SAME CALENDAR as br95_ranked_post.lua (seasonAt): season 1
-# from the epoch, rank wipe 06/11/2026 22:00 France, general wipe 13/11/2026 02:00 France, then a
-# rank wipe every Sunday 13:00 France (12:00 UTC in winter, 11:00 UTC in summer)
+# from the epoch, rank wipe 06/11/2026 22:00 France, general wipe 13/11/2026 02:00 France, rank
+# wipes 13:00 France on 22/11, 02/12, 12/12 and 22/12/2026, then one every 45 days (Ranked 0.7)
 WZ_SEASON_EPOCH = 1792613644
 WZ_WIPES = (1793998800, 1794531600)
 WZ_WEEKLY_FROM = 1795348800       # Sunday 22/11/2026 13:00 France (the 15/11 wipe was cancelled)
-WZ_WIPE_EVERY = 864000            # then every 10 days
+WZ_SHORT_WIPES, WZ_SHORT_EVERY = 3, 864000   # the first intervals: 10 days (played, never change)
+WZ_WIPE_EVERY = 3888000           # then every 45 days
 WZ_NAME = re.compile(r"^[A-Za-z0-9_.-]{3,16}$")
 WZ_DISCORD = re.compile(r"^[a-z0-9_.]{0,32}$")
 WZ_COUNTRY = re.compile(r"^[A-Z]{2}$")
@@ -786,7 +795,8 @@ class WorldSync:
     # ------------------------------------------------ this PC
     @staticmethod
     def weekly_wipe(k):
-        t = WZ_WEEKLY_FROM + k * WZ_WIPE_EVERY
+        t = (WZ_WEEKLY_FROM + min(k, WZ_SHORT_WIPES) * WZ_SHORT_EVERY
+             + max(0, k - WZ_SHORT_WIPES) * WZ_WIPE_EVERY)
         d = datetime.datetime.fromtimestamp(t, datetime.timezone.utc)
         summer = 3 < d.month < 10 or (d.month == 3 and d.day >= 25) or (d.month == 10 and d.day < 25)
         return t - 3600 if summer else t
@@ -990,6 +1000,78 @@ class WorldSync:
         self.write("br95_wr_board.txt", "\n".join(lines) + "\n")
         return len(rows)
 
+    # ------------------------------------------------ clans
+    CLAN_FIELDS = {"create": ("name", "tag", "motto", "emblem", "color"), "edit": ("name", "tag", "motto", "emblem", "color"),
+                   "join": ("code",), "kick": ("player",), "lead": ("player",), "leave": (), "code": ()}
+
+    def clan_request(self, pid, secret, last):
+        """Runs the action asked by the CLANS tab, once. Returns its number (None = nothing asked yet)."""
+        f = self.read("br95_clan_request.txt").split("\n")[0].split("|")
+        if len(f) < 4 or f[0] != "BR95CQ1" or f[-1] != "END":
+            return last
+        number, action, values = f[1], f[2], f[3:-1]
+        # already answered (also by the job that ran before this one)
+        if number == last or self.read("br95_clan_reply.txt").startswith("BR95CR1|%s|" % number):
+            return number
+        fields = self.CLAN_FIELDS.get(action)
+        if fields is None or len(values) != len(fields):
+            answer = "bad action"
+        else:
+            _, answer = self.http("POST", "/rpc/wz_clan_action", {"p_id": pid, "p_secret": secret, "p_action": action,
+                                                                  "p_args": dict(zip(fields, values))})
+        answer = re.sub(r"[|\r\n]", " ", str(answer))[:60]
+        self.log("clan %s -> %s" % (action, answer))
+        try:
+            self.clans(pid, secret)         # the new state first, then the answer
+        finally:
+            # (always written: without it the action would run again)
+            self.write("br95_clan_reply.txt", "BR95CR1|%s|%s|END" % (number, answer))
+        return number
+
+    def clans(self, pid, secret):
+        def clean(v):
+            return re.sub(r"[|\r\n]", "", str(v if v is not None else ""))
+
+        def num(v):
+            return str(int(v or 0))
+        season = self.season_now()
+        _, me = self.http("POST", "/rpc/wz_clan_mine", {"p_id": pid, "p_secret": secret})
+        me = me or {}
+        _, board = self.http("POST", "/rpc/wz_clan_board", {"p_season": season, "p_clan": me.get("clan")})
+        clans = (board or {}).get("clans") or []
+        lines = ["BR95CB1|%d|%d|%d|OK|END" % (int(time.time()), int((board or {}).get("total") or 0), season)]
+        for c in clans:
+            lines.append("|".join(["C", num(c.get("place")), clean(c.get("id")), clean(c.get("name")), clean(c.get("tag")), clean(c.get("motto")),
+                                   num(c.get("emblem")), num(c.get("color")), num(c.get("sr")), str(self.epoch(c.get("created_at"))), "END"]))
+            for m in c.get("members") or []:
+                lines.append("|".join(["U", clean(m.get("id")), "1" if m.get("leader") else "0", str(self.epoch(m.get("joined"))), clean(m.get("name")),
+                                       clean(m.get("country")), num(m.get("avatar")), num(m.get("title")), num(m.get("sr")), num(m.get("matches")),
+                                       num(m.get("kills")), num(m.get("deaths")), num(m.get("wins")), str(self.epoch(m.get("updated"))),
+                                       "1" if m.get("banned") else "0", "END"]))
+        self.write("br95_clan_me.txt", "BR95CM1|%s|%d|%s|END" % (clean(me.get("clan")), 1 if me.get("leader") else 0, clean(me.get("code"))))
+        self.write("br95_clan_board.txt", "\n".join(lines) + "\n")
+
+    def clan_step(self, pid, secret, registered, memory):
+        """Clans never stop the ranking: any error here is logged and shown in the CLANS tab only."""
+        try:
+            if registered:
+                memory["last"] = self.clan_request(pid, secret, memory.get("last"))
+            if time.time() - memory.get("at", 0) > self.BOARD_EVERY:
+                memory["at"] = time.time()
+                self.clans(pid, secret)
+        except Exception as error:
+            code = getattr(error, "code", None)
+            state = "SOON" if code == 404 else ("ERROR" if code else "OFFLINE")
+            memory["at"] = time.time()
+            if memory.get("error") != str(error):
+                memory["error"] = str(error)
+                self.log("clans: %s" % error)
+            text = self.read("br95_clan_board.txt")
+            if text.startswith("BR95CB1|"):
+                self.write("br95_clan_board.txt", re.sub(r"^(BR95CB1\|\d+\|\d+\|\d+\|)[^|]*", r"\g<1>" + state, text))
+            else:
+                self.write("br95_clan_board.txt", "BR95CB1|0|0|%d|%s|END\n" % (self.season_now(), state))
+
     def should_stop(self, started):
         if os.path.exists(os.path.join(self.appdata, "wz_sync.stop")):
             return "turned off in the launcher"
@@ -1018,6 +1100,7 @@ class WorldSync:
         last_sig, last_sent, last_board, last_request, registered = None, 0, 0, None, False
         state, message = "OK", "WAITING FOR YOUR PROFILE"
         evidence_sent = False
+        clan_memory = {}
         while True:
             reason = self.should_stop(started)
             if reason:
@@ -1058,6 +1141,7 @@ class WorldSync:
                     if state in ("OFFLINE", "ERROR") or message == "WAITING FOR YOUR PROFILE" and not p:
                         state, message = "OK", "%d PLAYERS" % count
                 self.status(state, message)
+                self.clan_step(pid, secret, registered, clan_memory)
             except urllib.error.HTTPError as error:
                 state, message = "ERROR", "SERVER ERROR %d" % error.code
                 self.log("http %d %s" % (error.code, error.read()[:200]))

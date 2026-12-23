@@ -163,12 +163,15 @@ end
 
 -- ------------------------------------------------------------------
 -- match history for the RANKED tab (charts, playtime, daily quests):
--- br95_ranked_history.txt = H|time|sr_after|delta|kills|deaths|seconds|rp|END
--- per line, 200 matches kept. The start of the match (time|rp) is saved in
+-- br95_ranked_history.txt = H|time|sr_after|delta|kills|deaths|seconds|rp|place|knocks|assists|
+-- damage|END per line (-1 = not known), 600 matches kept (a season lasts 45 days). The start of the match (time|rp) is saved in
 -- br95_ranked_matchstart.txt the first time the live file says "active".
 -- ------------------------------------------------------------------
 local HISTORY_FILE = "jupiter/IO/br95_ranked_history.txt"
 local START_FILE = "jupiter/IO/br95_ranked_matchstart.txt"
+-- written at the end of the match by br95_ranked.gscc (host) or br95_ranked_client_post.lua
+-- (friends): BR95E1|kills|place|knocks|assists|damage|END, used once
+local EXTRA_FILE = "jupiter/IO/br95_ranked_extra.txt"
 local RP_FILE = "jupiter/IO/br95_rp.txt"
 -- DOUBLE RP event window (UTC): 06/11/2026 00:00 -> 13/11/2026 22:00
 local RP_X2_FROM, RP_X2_TO = 1793923200, 1794607200
@@ -244,13 +247,17 @@ local function recordMatch(live)
     end
     writeFile(START_FILE, "0|0")
     state.startMarked = false
+    -- (only when it is about this match: same number of kills)
+    local k, place, knocks, assists, damage = (readAll(EXTRA_FILE) or ""):match("^BR95E1|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|END")
+    if tonumber(k) ~= live.kills then place, knocks, assists, damage = -1, -1, -1, -1 end
+    writeFile(EXTRA_FILE, "BR95E1|-1|-1|-1|-1|-1|END")
     local lines = {}
     for line in (readAll(HISTORY_FILE) or ""):gmatch("[^\n]+") do
         if line:match("^H|") then lines[#lines + 1] = line end
     end
     lines[#lines + 1] = "H|" .. now .. "|" .. live.sr .. "|" .. live.delta .. "|" .. live.kills .. "|" .. live.deaths
-        .. "|" .. seconds .. "|" .. rp .. "|END"
-    while #lines > 200 do table.remove(lines, 1) end
+        .. "|" .. seconds .. "|" .. rp .. "|" .. place .. "|" .. knocks .. "|" .. assists .. "|" .. damage .. "|END"
+    while #lines > 600 do table.remove(lines, 1) end
     writeFile(HISTORY_FILE, table.concat(lines, "\n") .. "\n")
     return rp
 end

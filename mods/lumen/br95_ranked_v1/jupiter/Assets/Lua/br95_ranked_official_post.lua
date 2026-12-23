@@ -341,7 +341,11 @@ local function install()
         pcall(function()
             local ours = MenuBuilder.getType("BR95RankedMenu")
             if type(ours) ~= "function" then return end
+            -- (lite: only the two pages opened from here are built)
+            local menuTable = rawget(_G, "BR95RankedMenu")
+            if type(menuTable) == "table" then menuTable.lite = true end
             local okV2, v2 = pcall(ours, menu, options)
+            if type(menuTable) == "table" then menuTable.lite = nil end
             if not (okV2 and v2) then log("V2 page error " .. tostring(v2)); return end
             -- the page switch of THIS copy of our pages (the RANKED tab has its own)
             local menuState = rawget(_G, "BR95RankedMenu")
