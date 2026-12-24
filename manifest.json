@@ -13,15 +13,6 @@
         "Click Install on a mod",
         "Start the game"
       ]
-    },
-    {
-      "id": "fdp_nique_ta_mere_celui_qui_vole_mes_pro",
-      "name": "FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC",
-      "short": "NTM",
-      "color": "#f5c542",
-      "description": "FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC client.",
-      "pick": "mods",
-      "folder_hint": "the folder where FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC loads mods"
     }
   ],
   "mods": [
