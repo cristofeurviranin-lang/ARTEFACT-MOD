@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "119affc7",
+  "version": "86f427b5",
   "clients": [
     {
       "id": "lumen",
@@ -13,6 +13,15 @@
         "Click Install on a mod",
         "Start the game"
       ]
+    },
+    {
+      "id": "fdp_nique_ta_mere_celui_qui_vole_mes_pro",
+      "name": "FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC",
+      "short": "NTM",
+      "color": "#f5c542",
+      "description": "FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC client.",
+      "pick": "mods",
+      "folder_hint": "the folder where FDP NIQUE TA MERE CELUI QUI VOLE MES PROJECT LAUNCHER ASSET SCRIPT ETC loads mods"
     }
   ],
   "mods": [
@@ -212,15 +221,34 @@
           "sha256": "ab157be3c309c35494591fc078480f7d3cdf767f9afbe9eb06ce94c91ce88d3e"
         }
       ]
+    },
+    {
+      "id": "rust_sfx_hs",
+      "client": "lumen",
+      "title": "RUST SFX HS TEST",
+      "description": "TEST VERSION. The Rust headshot sound in the game: every bullet you put in a head plays it instead of the normal hit sound. Click Sound to set the volume, choose between every headshot or only knocks and kills, or put your own sound file. Works with bots and players, for the one who hosts the match. This launcher plays the sound in the background while the game runs (Python needed). Fan-made mod: Rust and its sounds belong to Facepunch Studios.",
+      "version": "38127df8",
+      "files": [
+        {
+          "path": "jupiter/Assets/Scripts/Custom/br/br95_hs_sound.gscc",
+          "url": "mods/lumen/rust_sfx_hs/jupiter/Assets/Scripts/Custom/br/br95_hs_sound.gscc",
+          "sha256": "5a01572f1e6e314c1e04bb835e3d8a7612d7273eb5231179ba34b5753fae2744"
+        },
+        {
+          "path": "jupiter/BR95/headshot/rust_hs.wav",
+          "url": "mods/lumen/rust_sfx_hs/jupiter/BR95/headshot/rust_hs.wav",
+          "sha256": "8a24054b4c5d2feb02e42c5bb0de73230038fdbc050c2bcc684cf7738d4152f6"
+        }
+      ]
     }
   ],
   "launcher": {
-    "version": "c3d67461",
+    "version": "fbcbb2bf",
     "files": [
       {
         "path": "core.py",
         "url": "launcher/core.py",
-        "sha256": "8dfd887ea5538f82bca3f7bbbcf6c7c2bd8f62f4a34956fc318e98bc21837750"
+        "sha256": "afaa80a90fc8fc55bc36dbcf5922735e3fbe9d44c52f1bf9e126864c6bff1022"
       },
       {
         "path": "ui.py",
@@ -230,7 +258,7 @@
       {
         "path": "joueur.pyw",
         "url": "launcher/joueur.pyw",
-        "sha256": "2fcb184d07e785137b024cdc6e64a48fc08d4f2e2e9ece09631f20628237da86"
+        "sha256": "7017c716ec125bfa05c5f0f735052dbecc74df5bef897af8316b6e0daa5aa237"
       },
       {
         "path": "assets/bo7_banner.png",

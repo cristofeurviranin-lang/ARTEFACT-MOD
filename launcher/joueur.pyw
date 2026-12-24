@@ -272,6 +272,9 @@ class PlayerApp:
 
         enabled = has_folder and not self.busy
         buttons = []
+        if mod["id"] in core.HS_MODS and status in ("installed", "update"):
+            buttons.append(ui.Button(actions, "Sound", lambda: self.open_headshot(client), self.fonts.button, height=38,
+                                     kind="secondary", width=134))
         if status == "update":
             buttons.append(ui.Button(actions, "Update", None, self.fonts.button, height=38, width=134, colors=(c1, c2)))
             buttons[-1].command = lambda b=buttons[-1]: self.run_install(client, mod, b)
@@ -474,16 +477,26 @@ class PlayerApp:
             return "%s uninstalled from %s." % (mod["title"], client["name"])
         self.run_in_background(work, "Uninstalling %s..." % mod["title"], button, None)
 
+    def open_headshot(self, client):
+        """RUST SFX HS: volume, own sound file."""
+        try:
+            core.open_headshot(core.mods_folder(client, self.state))
+        except OSError as error:
+            self.status.set("error", friendly_error(error))
+
     def update_world_sync(self):
-        """The Ranked mod's online WORLD RANKING needs a small background job (the game has no internet):
-        kept running for the player, with nothing to set, while such a mod is installed."""
+        """The Ranked mod's online WORLD RANKING and the headshot sound of RUST SFX HS need a small background
+        job (the game has no internet and plays no sound file): kept running for the player, with nothing to
+        set, while such a mod is installed."""
         for client in self.clients():
             folder = core.mods_folder(client, self.state)
             mods = [m for m in self.client_mods(client["id"]) if m["id"] in core.WZ_SYNC_MODS]
-            if not folder or not mods:
+            sounds = [m for m in self.client_mods(client["id"]) if m["id"] in core.HS_MODS]
+            if not folder or not (mods or sounds):
                 continue
             installed = any(core.mod_status(m, folder) != "missing" for m in mods)
-            core.set_world_sync(folder, installed and self.state.get("world_sync", True))
+            core.set_world_sync(folder, installed and self.state.get("world_sync", True),
+                                any(core.mod_status(m, folder) != "missing" for m in sounds))
 
     def set_world_sync(self, value):
         self.state["world_sync"] = value

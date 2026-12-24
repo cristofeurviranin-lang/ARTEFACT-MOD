@@ -11,19 +11,26 @@ Files next to this script:
   depot/          admin only: what gets pushed to GitHub (manifest.json + mods/)
 """
 
+import array
+import atexit
+import ctypes
 import datetime
 import hashlib
 import json
+import math
 import os
+import queue
 import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+import wave
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -639,12 +646,14 @@ def build_player_pack():
 #                                     country|avatar|title|sr|matches|kills|deaths|wins|updated|banned|END
 
 WZ_SYNC_MODS = {"br95_ranked_v1"}
+HS_MODS = {"rust_sfx_hs"}          # headshot sound, played by the same job (see the end of this file)
 WZ_TAB_FILE = os.path.join("jupiter", "Assets", "Lua", "br95_ranked_tab_world_post.lua")
 # started with Windows by a shortcut in the user's Startup folder, not a registry Run value:
 # Python from the Microsoft Store / Python Install Manager runs packaged, its registry writes
 # land in a private copy Windows never reads at logon (its file writes are real)
 WZ_SHORTCUT = "BR95 World Ranking.lnk"
 WZ_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+WZ_RANKING_OFF = "wz_ranking.off"                          # the job runs for the headshot sound only
 WZ_RUN_VALUE = "BR95WzSync"                                # old way, removed when found
 WZ_URL = "https://biaokohvbbgjkcxmtolg.supabase.co/rest/v1"
 WZ_KEY = "sb_publishable_swYoipVjKkhnSK7spKFsOA_3f39aq8p"   # public key: reads the ladder, calls the server function
@@ -673,8 +682,9 @@ def wz_shortcut_path():
                         "Startup", WZ_SHORTCUT)
 
 
-def set_world_sync(game, on):
-    """Starts the world ranking job with Windows and right away (on), or stops it for good (off).
+def set_world_sync(game, on, sound=False):
+    """Starts the background job with Windows and right away, or stops it for good (nothing to do).
+    on = the world ranking, sound = the headshot sound mod is installed; the job does what is wanted.
     Never raises: the launcher works the same without it. Returns True when it was applied."""
     # no trailing backslash: in the shortcut ("...\1.21\") it would escape the closing quote
     # and the job would get the folder with a " at the end (mods_folder() ends with one)
@@ -691,7 +701,7 @@ def set_world_sync(game, on):
                 winreg.DeleteValue(key, WZ_RUN_VALUE)
         except (ImportError, OSError):
             pass
-        if not on:
+        if not on and not sound:
             if os.path.exists(shortcut):
                 os.remove(shortcut)
             with open(stop_file, "w", encoding="ascii") as f:
@@ -699,6 +709,12 @@ def set_world_sync(game, on):
             return True
         if os.path.exists(stop_file):
             os.remove(stop_file)
+        ranking_off = os.path.join(wz_appdata(), WZ_RANKING_OFF)
+        if on and os.path.exists(ranking_off):
+            os.remove(ranking_off)
+        elif not on:
+            with open(ranking_off, "w", encoding="ascii") as f:
+                f.write("off")
         pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
         if not os.path.isfile(pythonw):
             pythonw = sys.executable
@@ -732,6 +748,7 @@ class WorldSync:
         self.io = os.path.join(self.game, "jupiter", "IO")
         self.appdata = wz_appdata()
         self.log_file = os.path.join(self.appdata, "wz_sync.log")
+        self.headshot = None
 
     # ------------------------------------------------ files
     def log(self, text):
@@ -1072,10 +1089,27 @@ class WorldSync:
             else:
                 self.write("br95_clan_board.txt", "BR95CB1|0|0|%d|%s|END\n" % (self.season_now(), state))
 
+    def ranking_on(self):
+        return (os.path.exists(os.path.join(self.game, WZ_TAB_FILE))
+                and not os.path.exists(os.path.join(self.appdata, WZ_RANKING_OFF)))
+
+    def sound_on(self):
+        return os.path.isfile(os.path.join(self.game, HS_SCRIPT))
+
+    def sound_step(self):
+        """Starts the headshot sound once; it goes quiet by itself when the mod is removed."""
+        if self.headshot is None and self.sound_on():
+            try:
+                self.headshot = hs_start_hidden(self.game, self.log) or False
+                self.log("headshot sound ready" if self.headshot else "headshot sound already running")
+            except Exception as error:      # the world ranking goes on without it
+                self.headshot = False
+                self.log("headshot sound: %r" % error)
+
     def should_stop(self, started):
         if os.path.exists(os.path.join(self.appdata, "wz_sync.stop")):
             return "turned off in the launcher"
-        if not os.path.exists(os.path.join(self.game, WZ_TAB_FILE)):
+        if not self.ranking_on() and not self.sound_on():
             return "ranked mod not installed"
         try:
             if os.path.getmtime(os.path.join(HERE, "core.py")) != started:
@@ -1095,8 +1129,7 @@ class WorldSync:
             return
         started = os.path.getmtime(os.path.join(HERE, "core.py"))
         self.log("start game=" + self.game)
-        self.country_hint()
-        pid, secret = self.identity()
+        pid = secret = None
         last_sig, last_sent, last_board, last_request, registered = None, 0, 0, None, False
         state, message = "OK", "WAITING FOR YOUR PROFILE"
         evidence_sent = False
@@ -1106,7 +1139,14 @@ class WorldSync:
             if reason:
                 self.log("stop: " + reason)
                 return
+            self.sound_step()
+            if not self.ranking_on():
+                time.sleep(self.LOOP_SECONDS)
+                continue
             try:
+                if pid is None:
+                    self.country_hint()
+                    pid, secret = self.identity()
                 p = self.profile()
                 if p:
                     s = self.stats()
@@ -1160,5 +1200,555 @@ class WorldSync:
             time.sleep(self.LOOP_SECONDS)
 
 
+# ---------------------------------------------------------------- RUST SFX HS (headshot sound)
+# Plays a sound file when the player hits a head in the game (Warzone and MP, the player who hosts).
+# The game script br95_hs_sound.gscc writes jupiter\IO\br95_hs.txt at each headshot and keeps the game's own
+# sound quiet while br95_hs_mode.txt says that somebody plays the other one. The sound and the settings are in
+# jupiter\BR95\headshot. Two ways to run: hidden (background job of the launcher, only while the game runs) or
+# the settings window; while the window is open it plays the sound itself and the hidden one keeps quiet.
+
+HS_KINDS = "*.mp3 *.wav *.m4a *.aac *.wma *.flac *.ogg"
+HS_BASE, HS_BASE_NAME = "rust_hs.wav", "Rust headshot"   # brought by the mod, next to his settings
+HS_SCRIPT = os.path.join("jupiter", "Assets", "Scripts", "Custom", "br", "br95_hs_sound.gscc")
+HS_FOLDER = os.path.join("jupiter", "BR95", "headshot")
+HS_RATE = 48000
+HS_MAX_SECONDS = 5
+HS_WINDOW, HS_HIDDEN = "BR95SonHeadshot", "BR95SonHeadshotFond"  # mutex names
+HS_GAME = "cod23-cod.exe"
+HS_LEVEL = 32768 * 10 ** (-16 / 20)  # every file is brought to this loudness: no bad surprise for the ears
+
+
+def hs_kernel():
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for n in ("OpenMutexW", "CreateMutexW", "CreateToolhelp32Snapshot", "FindFirstChangeNotificationW"):
+        getattr(k, n).restype = ctypes.c_void_p
+    for n in ("CloseHandle", "FindNextChangeNotification", "FindCloseChangeNotification"):
+        getattr(k, n).argtypes = [ctypes.c_void_p]
+    k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    return k
+
+
+HS_K = hs_kernel()
+
+
+def hs_take(name):
+    """Says "I am running" to the other one. False = there is one already."""
+    HS_K.CreateMutexW(None, False, name)
+    return ctypes.get_last_error() != 183
+
+
+def hs_running(name):
+    h = HS_K.OpenMutexW(0x100000, False, name)
+    if h:
+        HS_K.CloseHandle(h)
+    return bool(h)
+
+
+class HsProcess(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("usage", ctypes.c_uint), ("pid", ctypes.c_uint), ("heap", ctypes.c_void_p),
+                ("module", ctypes.c_uint), ("threads", ctypes.c_uint), ("parent", ctypes.c_uint),
+                ("priority", ctypes.c_long), ("flags", ctypes.c_uint), ("name", ctypes.c_wchar * 260)]
+
+
+def hs_game_running():
+    snap = HS_K.CreateToolhelp32Snapshot(2, 0)
+    if snap in (None, ctypes.c_void_p(-1).value):
+        return False
+    snap = ctypes.c_void_p(snap)
+    p = HsProcess(ctypes.sizeof(HsProcess))
+    ok, found = HS_K.Process32FirstW(snap, ctypes.byref(p)), False
+    while ok and not found:
+        found = p.name.lower() == HS_GAME
+        ok = HS_K.Process32NextW(snap, ctypes.byref(p))
+    HS_K.CloseHandle(snap)
+    return found
+
+
+def hs_read_sound(path):
+    """The samples, without the silence at the start, at most HS_MAX_SECONDS, at the same loudness for all."""
+    with wave.open(path, "rb") as w:
+        if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (2, 2, HS_RATE):
+            raise ValueError("format")
+        data = array.array("h", w.readframes(HS_RATE * (HS_MAX_SECONDS + 10)))
+    start = next((i for i, v in enumerate(data) if v > 250 or v < -250), None)
+    if start is None:
+        raise ValueError("silence")
+    start = max(0, start - start % 2 - 200)
+    cut = len(data) - start > HS_RATE * 2 * HS_MAX_SECONDS
+    data = data[start:start + HS_RATE * 2 * HS_MAX_SECONDS]
+    if cut:  # no click at the cut
+        n = min(len(data), HS_RATE // 5)
+        for i in range(n):
+            data[-1 - i] = int(data[-1 - i] * i / n)
+    peak = max(max(data), -min(data))
+    step = HS_RATE // 5  # loudest tenth of a second, left and right
+    loud = max(math.sqrt(sum(v * v for v in data[i:i + step]) / step) for i in range(0, len(data), step))
+    gain = min(10.0, 30000 / peak, HS_LEVEL / loud)
+    return array.array("h", [int(v * gain) for v in data]), cut
+
+
+# mp3, m4a... -> wav (48000 Hz, stereo, 16 bits) with Windows' own converter
+HS_CONVERT = r"""
+param([string]$src, [string]$dst)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+[void][Windows.Media.Transcoding.MediaTranscoder, Windows.Media, ContentType = WindowsRuntime]
+[void][Windows.Media.MediaProperties.MediaEncodingProfile, Windows.Media, ContentType = WindowsRuntime]
+$m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 }
+$op = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }
+$ap = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncActionWithProgress`1' }
+function Wait-Op($o, $t) { $k = $op.MakeGenericMethod($t).Invoke($null, @($o)); [void]$k.Wait(15000); $k.Result }
+$in = Wait-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($src)) ([Windows.Storage.StorageFile])
+$dir = Wait-Op ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync((Split-Path $dst))) ([Windows.Storage.StorageFolder])
+$out = Wait-Op ($dir.CreateFileAsync((Split-Path $dst -Leaf), [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])
+$p = [Windows.Media.MediaProperties.MediaEncodingProfile]::CreateWav('High')
+$p.Audio = [Windows.Media.MediaProperties.AudioEncodingProperties]::CreatePcm(48000, 2, 16)
+$t = New-Object Windows.Media.Transcoding.MediaTranscoder
+$r = Wait-Op ($t.PrepareFileTranscodeAsync($in, $out, $p)) ([Windows.Media.Transcoding.PrepareTranscodeResult])
+if (-not $r.CanTranscode) { exit 2 }
+$k = $ap.MakeGenericMethod([double]).Invoke($null, @($r.TranscodeAsync()))
+if (-not $k.Wait(20000)) { exit 3 }
+"""
+
+
+class HsFormat(ctypes.Structure):
+    _pack_ = 1
+    _layout_ = "ms"
+    _fields_ = [("tag", ctypes.c_ushort), ("channels", ctypes.c_ushort), ("rate", ctypes.c_uint),
+                ("per_second", ctypes.c_uint), ("align", ctypes.c_ushort), ("bits", ctypes.c_ushort),
+                ("extra", ctypes.c_ushort)]
+
+
+class HsHeader(ctypes.Structure):
+    _fields_ = [("data", ctypes.c_void_p), ("length", ctypes.c_uint), ("recorded", ctypes.c_uint),
+                ("user", ctypes.c_void_p), ("flags", ctypes.c_uint), ("loops", ctypes.c_uint),
+                ("next", ctypes.c_void_p), ("reserved", ctypes.c_void_p)]
+
+
+class HsSpeaker:
+    """The sound kept in memory and the Windows outputs kept open: starts in a few ms (the usual
+    Windows player needs 60). Four outputs, so that quick headshots do not cut each other."""
+    OUTPUTS = 4
+
+    def __init__(self):
+        self.w = ctypes.windll.winmm
+        for n in ("waveOutReset", "waveOutClose"):
+            getattr(self.w, n).argtypes = [ctypes.c_void_p]
+        for n in ("waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite"):
+            getattr(self.w, n).argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        self.w.waveOutOpen.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_void_p, ctypes.c_uint]
+        self.outs, self.buffer, self.turn = [], None, 0
+
+    def set(self, samples, volume):
+        self.close()
+        k = (volume / 100) ** 1.5  # the slider follows the ear
+        data = array.array("h", [int(v * k) for v in samples]).tobytes()
+        self.buffer = ctypes.create_string_buffer(data, len(data))
+        return self.open()
+
+    def open(self):
+        fmt = HsFormat(1, 2, HS_RATE, HS_RATE * 4, 4, 16, 0)
+        for _ in range(self.OUTPUTS):
+            h = ctypes.c_void_p()
+            if self.w.waveOutOpen(ctypes.byref(h), 0xFFFFFFFF, ctypes.byref(fmt), None, None, 0):
+                break
+            head = HsHeader(ctypes.addressof(self.buffer), len(self.buffer))
+            self.w.waveOutPrepareHeader(h, ctypes.byref(head), ctypes.sizeof(head))
+            self.outs.append((h, head))
+        return bool(self.outs)
+
+    def play(self):
+        for _ in range(2):
+            if self.outs:
+                self.turn = (self.turn + 1) % len(self.outs)
+                h, head = self.outs[self.turn]
+                if head.flags & 16:  # still playing since four sounds ago
+                    self.w.waveOutReset(h)
+                if self.w.waveOutWrite(h, ctypes.byref(head), ctypes.sizeof(head)) == 0:
+                    return True
+            if self.buffer is None:
+                return False
+            self.close()  # headphones unplugged...: opened again once
+            self.open()
+        return False
+
+    def close(self):
+        for h, head in self.outs:
+            self.w.waveOutReset(h)
+            self.w.waveOutUnprepareHeader(h, ctypes.byref(head), ctypes.sizeof(head))
+            self.w.waveOutClose(h)
+        self.outs = []
+
+
+def hs_say(english, french):
+    """French Windows: French, everybody else: English."""
+    return french if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x0C else english
+
+
+class HsSettings:
+    def __init__(self, path):
+        self.path = path
+        self.volume, self.mode, self.sound, self.label, self.on = 50, "all", "", "", True
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            self.volume = max(0, min(100, int(d.get("volume", 50))))
+            self.mode = "kill" if d.get("mode") == "kill" else "all"
+            self.sound, self.label = str(d.get("sound", "")), str(d.get("label", ""))
+            self.on = d.get("on", True) is not False
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+    def save(self):
+        try:
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump({"on": self.on, "volume": self.volume, "mode": self.mode, "sound": self.sound,
+                           "label": self.label}, f)
+        except OSError:
+            pass
+
+
+class HsPlayer(threading.Thread):
+    """Plays the sound and watches the game's file."""
+    TICK_MS = 15
+    BEAT = 5.0
+    WAIT = 2.0
+
+    def __init__(self, game, hidden=False, log=None):
+        super().__init__(daemon=True)
+        self.hidden, self.log = hidden, log or (lambda text: None)
+        self.io, self.script = os.path.join(game, "jupiter", "IO"), os.path.join(game, HS_SCRIPT)
+        self.sounds = os.path.join(game, HS_FOLDER)
+        self.set = HsSettings(os.path.join(self.sounds, "settings.json"))
+        self.todo = queue.Queue()
+        self.speaker = HsSpeaker()
+        self.samples = None
+        self.hits, self.message = 0, ""
+        self.last_play = 0.0
+        self.ready = threading.Event()
+        self.stop_now = False
+
+    def play(self):
+        self.last_play = time.perf_counter()
+        if not self.speaker.play():
+            self.message = hs_say("Windows cannot play any sound", "Windows n'arrive pas à jouer de son")
+
+    # ---- his file
+    def load(self, name):
+        try:
+            self.samples, cut = hs_read_sound(os.path.join(self.sounds, name))
+        except (OSError, ValueError, EOFError, wave.Error):
+            return False
+        self.speaker.set(self.samples, self.set.volume)
+        self.message = hs_say(f"Long sound: only the first {HS_MAX_SECONDS} seconds are kept",
+                           f"Son long : je garde les {HS_MAX_SECONDS} premières secondes") if cut else ""
+        return True
+
+    def load_saved(self):
+        os.makedirs(self.sounds, exist_ok=True)
+        if self.set.sound and self.load(self.set.sound):
+            return
+        self.set.sound, self.set.label = HS_BASE, ""
+        if not self.load(HS_BASE):
+            self.samples = None
+            self.message = hs_say("The sound of the mod is missing: install it again",
+                               "Le son du mod manque : réinstalle-le")
+
+    def base(self):
+        """Back to the sound of the mod."""
+        self.set.sound = ""
+        self.load_saved()
+        self.set.save()
+        self.play()
+
+    def choose(self, src):
+        """Keeps a converted copy next to the program (he can move or delete his file)."""
+        self.message = hs_say("Preparing your sound...", "Je prépare ton son...")
+        name = "my_sound_b.wav" if self.set.sound == "my_sound_a.wav" else "my_sound_a.wav"
+        tmp = os.path.join(self.sounds, "convert_me" + os.path.splitext(src)[1].lower())
+        script = os.path.join(self.sounds, "convert.ps1")
+        try:
+            shutil.copyfile(src, tmp)
+            with open(script, "w", encoding="utf-8-sig") as f:
+                f.write(HS_CONVERT)
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, tmp,
+                            os.path.join(self.sounds, name)], creationflags=0x08000000, timeout=45,
+                           stdin=subprocess.DEVNULL, capture_output=True)
+            ok = self.load(name)
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        for f in (tmp, script) if ok else (tmp, script, os.path.join(self.sounds, name)):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        if ok:
+            self.set.sound, self.set.label = name, os.path.basename(src)
+            self.set.save()
+            self.play()
+        else:  # the sound of before stays
+            self.message = hs_say("This file cannot be read: try a .mp3 or a .wav",
+                               "Je n'arrive pas à lire ce fichier : essaie un .mp3 ou un .wav")
+
+    # ---- the game
+    def allowed(self):
+        """Background job: only while the game runs, the mod is there, the sound on and the window closed."""
+        return (os.path.isfile(self.script) and HsSettings(self.set.path).on and not hs_running(HS_WINDOW)
+                and hs_game_running())
+
+    def silence(self):
+        for f in ("br95_hs_mode.txt", "br95_hs_mode.tmp"):  # the game's own sound comes back
+            try:
+                os.remove(os.path.join(self.io, f))
+            except OSError:
+                pass
+
+    def beat(self, n):
+        if not self.set.on or self.samples is None:  # the game keeps its own sound
+            self.silence()
+            return
+        tmp = os.path.join(self.io, "br95_hs_mode.tmp")
+        try:
+            with open(tmp, "w", encoding="ascii") as f:
+                f.write(f"BR95HM1|{self.set.mode}|{n}|END")
+            os.replace(tmp, os.path.join(self.io, "br95_hs_mode.txt"))
+        except OSError:
+            pass  # the game is reading it: next beat
+
+    def run(self):
+        if not self.hidden:
+            self.session()
+            return
+        while not self.stop_now:
+            try:
+                if self.allowed():
+                    self.set = HsSettings(self.set.path)
+                    self.session()
+            except Exception as error:  # never stops the job it lives in
+                self.log("headshot sound: %r" % error)
+                time.sleep(20)
+            time.sleep(self.WAIT)
+
+    def session(self):
+        self.load_saved()
+        path = os.path.join(self.io, "br95_hs.txt")
+
+        def stamp():
+            try:
+                s = os.stat(path)
+                return s.st_mtime_ns, s.st_size
+            except OSError:
+                return None
+
+        def read():
+            try:
+                with open(path, encoding="ascii", errors="replace") as f:
+                    return f.read(64)
+            except OSError:
+                return ""
+
+        k = HS_K  # wakes up as soon as the game writes in the folder
+        watch = k.FindFirstChangeNotificationW(ctypes.c_wchar_p(self.io), False, 0x18)
+        watch = None if watch in (None, ctypes.c_void_p(-1).value) else ctypes.c_void_p(watch)
+
+        seen, last = stamp(), read()  # an old headshot must not play at the start
+        n, next_beat, next_look, looks = int(time.time()), 0.0, 0.0, 0
+        self.ready.set()
+        while not self.stop_now:
+            now = time.perf_counter()
+            if self.hidden and now >= next_look:
+                next_look = now + 1
+                looks += 1
+                if hs_running(HS_WINDOW) or (looks % 5 == 0 and not (hs_game_running() and os.path.isfile(self.script))):
+                    break
+            s = stamp()
+            if s is not None and s != seen:
+                text = read()
+                if text.startswith("BR95HS1|") and text.endswith("|END"):  # complete
+                    seen = s
+                    if text != last:  # one line = one sound
+                        last = text
+                        self.play()
+                        self.hits += 1
+            if now >= next_beat:
+                next_beat = now + self.BEAT
+                n += 1
+                self.beat(n)
+            try:
+                what, value = self.todo.get_nowait()
+                while what == "volume" and not self.todo.empty() and self.todo.queue[0][0] == "volume":
+                    what, value = self.todo.get_nowait()  # only the last place of the slider
+                if what == "choose":
+                    self.choose(value)
+                elif what == "play":
+                    self.play()
+                elif what == "base":
+                    self.base()
+                elif what == "volume" and self.samples is not None:
+                    self.speaker.set(self.samples, self.set.volume)
+                elif what == "mode":
+                    next_beat = 0.0
+            except queue.Empty:
+                if watch is None:
+                    time.sleep(0.008)
+                elif k.WaitForSingleObject(watch, self.TICK_MS) == 0:
+                    k.FindNextChangeNotification(watch)
+        if watch is not None:
+            k.FindCloseChangeNotification(watch)
+        self.speaker.close()
+        self.silence()
+
+
+def hs_start_hidden(game, log=None):
+    """Called by the launcher's background job: nothing to open, nothing to see."""
+    if not hs_take(HS_HIDDEN):
+        return None
+    player = HsPlayer(game, hidden=True, log=log)
+    player.start()
+    atexit.register(player.silence)
+    return player
+
+
+def hs_build_window(root, player, tk, filedialog):
+    settings = player.set
+    bg, panel, red, grey, white = "#101216", "#1a1d23", "#d4232b", "#9aa0aa", "#f2f2f2"
+    root.title("RUST SFX HS")
+    root.configure(bg=bg)
+    root.resizable(False, False)
+
+    def text(parent, value, size=10, color=white, bold=False, **kw):
+        return tk.Label(parent, text=value, bg=parent["bg"], fg=color, anchor="w", justify="left",
+                        font=("Segoe UI", size, "bold" if bold else "normal"), **kw)
+
+    def button(parent, value, command, color):
+        return tk.Button(parent, text=value, command=command, bg=color, fg=white, activebackground=color,
+                         activeforeground=white, relief="flat", bd=0, padx=16, pady=8, cursor="hand2",
+                         font=("Segoe UI", 10, "bold"))
+
+    text(root, "RUST SFX HS", 18, bold=True).pack(fill="x", padx=20, pady=(16, 0))
+    state = text(root, "", 10, grey)
+    state.pack(fill="x", padx=20, pady=(0, 10))
+
+    box = tk.Frame(root, bg=panel)
+    box.pack(fill="x", padx=20)
+    text(box, hs_say("Headshot sound", "Son des headshots"), 9, grey).pack(fill="x", padx=14, pady=(10, 0))
+    name = text(box, "", 12, bold=True, width=36)
+    name.pack(fill="x", padx=14)
+    row = tk.Frame(box, bg=panel)
+    row.pack(fill="x", padx=14, pady=(8, 4))
+
+    def pick():
+        f = filedialog.askopenfilename(parent=root, title=hs_say("Pick your sound", "Choisis ton son"),
+                                       filetypes=[(hs_say("Sounds", "Sons"), HS_KINDS), (hs_say("All files", "Tous les fichiers"), "*.*")])
+        if f:
+            player.todo.put(("choose", f))
+
+    button(row, hs_say("Listen", "Écouter"), lambda: player.todo.put(("play", None)), red).pack(side="left")
+    button(row, hs_say("My own sound", "Mon propre son"), pick, "#2c313a").pack(side="left", padx=8)
+    button(row, hs_say("Reset", "Remettre"), lambda: player.todo.put(("base", None)), "#2c313a").pack(side="left")
+    warn = text(box, "", 9, "#ffb74a", wraplength=380)
+    warn.pack(fill="x", padx=14, pady=(0, 8))
+
+    text(root, "Volume", 9, grey).pack(fill="x", padx=20, pady=(12, 0))
+    vol = tk.Scale(root, from_=0, to=100, orient="horizontal", bg=bg, fg=white, troughcolor=panel,
+                   highlightthickness=0, bd=0, activebackground=red, font=("Segoe UI", 9))
+    vol.set(settings.volume)
+
+    def on_volume(v):
+        settings.volume = int(float(v))
+        player.todo.put(("volume", None))
+
+    vol.configure(command=on_volume)
+    vol.pack(fill="x", padx=20)
+
+    on = tk.BooleanVar(value=settings.on)
+
+    def on_switch():
+        settings.on = on.get()
+        settings.save()
+        player.todo.put(("mode", None))
+
+    tk.Checkbutton(root, text=hs_say("Headshot sound on", "Activer le son"), variable=on, command=on_switch, bg=bg, fg=white, selectcolor=panel,
+                   activebackground=bg, activeforeground=white, anchor="w",
+                   font=("Segoe UI", 10, "bold")).pack(fill="x", padx=16, pady=(4, 0))
+
+    mode = tk.StringVar(value=settings.mode)
+
+    def on_mode():
+        settings.mode = mode.get()
+        settings.save()
+        player.todo.put(("mode", None))
+
+    for value, label in (("all", hs_say("Every bullet in the head", "À chaque balle dans la tête")),
+                         ("kill", hs_say("Only when it knocks or kills", "Seulement quand ça met à terre ou ça tue"))):
+        tk.Radiobutton(root, text=label, value=value, variable=mode, command=on_mode, bg=bg, fg=white,
+                       selectcolor=panel, activebackground=bg, activeforeground=white, anchor="w",
+                       font=("Segoe UI", 10)).pack(fill="x", padx=16)
+    foot = text(root, "\n", 9, grey)
+    foot.pack(fill="x", padx=20, pady=(12, 16))
+
+    def refresh():
+        n = player.hits
+        state.configure(text=hs_say("Off: you hear the normal sound of the game", "Coupé : tu entends le son normal du jeu")
+                        if not settings.on else hs_say("Running, waiting for a headshot", "En marche, en attente d'un headshot")
+                        if n == 0 else hs_say(f"Headshots played: {n}", f"Headshots joués : {n}"))
+        foot.configure(text=hs_say("Done? Close this window: the sound works by itself\nas soon as the game runs.",
+                                "C'est réglé ? Ferme cette fenêtre : le son marche tout seul\ndès que le jeu est lancé.")
+                       if hs_running(HS_HIDDEN) else
+                       hs_say("Keep this window open while you play (you can minimize it).\n"
+                           "If you close it, the normal sound of the game is back.",
+                           "Laisse cette fenêtre ouverte pendant que tu joues (tu peux la réduire).\n"
+                           "Si tu la fermes, le son normal du jeu revient."))
+        label = settings.label or HS_BASE_NAME
+        name.configure(text=label if len(label) <= 38 else label[:35] + "...")
+        warn.configure(text=player.message)
+        root.after(250, refresh)
+
+    refresh()
+
+    def close():
+        settings.save()
+        player.stop_now = True
+        player.join(2)
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", close)
+
+
+def hs_open_window(game):
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    already, there = not hs_take(HS_WINDOW), bool(game) and os.path.isfile(os.path.join(game, HS_SCRIPT))
+    if already or not there:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo("RUST SFX HS", hs_say("It is already open.", "C'est déjà ouvert.") if already else
+                            hs_say("The mod is not in the game folder: copy the jupiter folder of the zip into it.",
+                                "Le mod n'est pas dans le dossier du jeu : copie le dossier jupiter du zip dedans."))
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except (OSError, AttributeError):
+        pass
+    player = HsPlayer(game)
+    root = tk.Tk()
+    hs_build_window(root, player, tk, filedialog)
+    player.start()
+    root.mainloop()
+
+
+def open_headshot(game):
+    """The settings window of the headshot sound, in its own process."""
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.isfile(pythonw):
+        pythonw = sys.executable
+    subprocess.Popen([pythonw, os.path.join(HERE, "core.py"), "--headshot", os.path.normpath(game)], cwd=HERE,
+                     close_fds=True, creationflags=0x00000008 | 0x00000200)
+
+
 if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--wz-sync":
     WorldSync(sys.argv[2]).run()
+if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--headshot":
+    hs_open_window(os.path.normpath(sys.argv[2].strip().strip('"')))
